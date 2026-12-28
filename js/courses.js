@@ -184,13 +184,17 @@
 
   const T = (n, name, extra) => Object.assign({ n, name }, extra);
 
-  /* ═════════════ 1) 1종 대형 (버스) — 별표 23 「1. 제1종 대형면허」 가~카 11코스 ═════════════ */
+  /* ═════════════ 1) 1종 대형 (버스) — 별표 23 「1. 제1종 대형면허」 가~카 11코스 ═════════════
+     v13 배치: 실제 시험장처럼 사이트를 한 바퀴 도는 콤팩트한 순환형.
+     출발(남쪽 도로 동진) → 굴절 → 곡선 → 방향전환 → 평행주차 → [우회전 북] 기어변속 →
+     [우회전 서] 교차로·횡단보도·철길 → [우회전 남] 경사로 → 종료.
+     굴절·곡선의 S자 편차가 그대로 좌표 이동이 되어 전체 부지가 156×140m 안에 들어온다. */
   function courseLarge() {
     const B = RB();
     B.st(14, 7.0); B.mk('m1');                                  // 가. 출발 (도로 폭 7.0 · 2차로 3.0~3.5)
     // 나. 굴절 : 폭 4.7 · 모퉁이 사이 15.0 · 출입구 쪽 6.0 · 모퉁이 반경 1.5 (중심선 R = 1.5+2.35 = 3.85)
     B.st(2, 4.7, 2);
-    B.st(6.0, 4.7); B.arc(3.85, 90, 4.7); B.st(15.0, 4.7); B.arc(3.85, -90, 4.7); B.st(6.0, 4.7);
+    B.st(6.0, 4.7); B.arc(3.85, -90, 4.7); B.st(15.0, 4.7); B.arc(3.85, 90, 4.7); B.st(6.0, 4.7);
     B.mk('m2');
     B.st(8, 4.7); B.mk('m3');
     // 다. 곡선 : 폭 4.2 · 반경(외측원주) 10.0 · 외측원주 3/8(135°) × 2 S자 (중심선 R = 10-2.1 = 7.9)
@@ -198,62 +202,64 @@
     B.arc(7.9, -135, 4.2); B.arc(7.9, 135, 4.2);
     B.mk('m4');
     B.st(8, 4.2); B.mk('m5');
-    // 라. 방향전환 : 폭 5.2 · 차고 길이 8.0 · 출입구 쪽 8.0 · 모퉁이 반경 1.5 · 확인선 간격 1.0
+    // 라. 방향전환 : 폭 5.2 · 차고 길이 8.0 · 출입구 쪽 길이 8.0 · 모퉁이 반경 1.5 · 확인선 간격 1.0
     B.st(2.6, 5.2, 2.6); B.mk('turnS');
-    B.st(8.0, 5.2); B.mk('turnOpen');
-    B.st(5.2, 5.2); B.mk('turnOpenE');                           // 차고 개구부 5.2 (깊이 8.0 → lat 2.6~10.6)
-    B.st(5.8, 5.2); B.mk('m6');
+    B.st(8.0, 5.2); B.mk('turnOpen');                           // 개구부 8.0 (죽은 끝 차고)
+    B.st(8.0, 5.2); B.mk('turnOpenE');
+    B.st(5.0, 5.2); B.mk('m6');
     B.st(8, 5.2); B.mk('m7a');
     B.st(6, 7.0, 6); B.mk('m7');
     // 마. 평행주차 : 폭 3.5 · 길이 15.0 · 연석 간격 0.4 이상 · 주차코스 사이 3.0 · 확인선 0.3
     B.st(6, 7.0); B.mk('parS');
     B.st(15.0, 7.0); B.mk('parE');
     B.st(22, 7.0); B.mk('m8');
-    // 바. 기어변속 : 70m 직선(R150)에 40m 구간
+    // ── 동쪽 도로로 우회전(북) → 기어변속 70m (40m 코스) ──
+    B.arc(10, -90, 7.0);
     B.st(14, 7.0); B.mk('gc0');
     B.st(40, 7.0); B.mk('gc1');
     B.st(16, 7.0); B.mk('m9');
-    // 사. 교통신호가 있는 십자형 교차로 : 모퉁이 반경 6 · 횡단보도 2m · 정지선 30cm(횡단보도 2m 전)
+    // ── 북쪽 도로로 우회전(서) → 십자형 교차로 → 횡단보도 → 철길건널목 ──
+    B.arc(10, -90, 7.0);
     B.st(16, 7.0); B.mk('j0');
     B.st(7.0, 7.0); B.mk('j1');
     B.st(10, 7.0); B.mk('m10');
-    // 아. 횡단보도 : 너비 4m · 정지선 30cm(2m 전)
     B.st(8, 7.0); B.mk('ped0');
     B.st(4.0, 7.0); B.mk('ped1');
     B.st(8, 7.0); B.mk('m11');
-    // 자. 철길건널목 : 정지선 2m 전
     B.st(8, 7.0); B.mk('rail0');
     B.st(6.0, 7.0); B.mk('rail1');
     B.st(8, 7.0); B.mk('m12');
-    // 차. 경사로 : 높이 1.5 · 오르막 10~12.5%(11%) · 정상 4m · 내리막 6.5~9%(8%)
+    B.st(16, 7.0);
+    // ── 서쪽 도로로 우회전(남) → 경사로 → 종료 ──
+    B.arc(10, -90, 7.0);
     B.st(6, 7.0); B.mk('ramp0');
     B.st(13.64, 7.0); B.mk('ramp1');
     B.st(4.0, 7.0); B.mk('ramp2');
     B.st(18.75, 7.0); B.mk('ramp3');
     B.st(10, 7.0); B.mk('m13');
-    // 카. 종료
-    B.st(24, 7.0); B.mk('m14');
+    B.st(16, 7.0); B.mk('m14');
     const R = B.out(); const M = R.marks;
-    const finishLine = M.m13 + 12;
+    const finishLine = M.m13 + 8;
     // 방향전환 차고 확인선 : 차고 후미(깊이 8.0)에서 1.0 안쪽
     const turnCheck = 2.6 + 8.0 - 1.0;                            // 9.6
     // 평행주차 확인선 : 바깥 황색선(3.5+3.5)에서 0.3 안쪽
-    const parCheck = 3.5 + 3.5 - 0.14 - 0.30;                     // 6.56 (바깥 황색선 0.14 안쪽에서 0.30)
+    const parCheck = 3.5 + 3.5 - 0.14 - 0.30;                     // 6.56
     const hlB = EX.SPECS.bus.L / 2;                               // 5.45
-    // 자동 시연 조종 스크립트 (실측 치수로 최적화한 다점 조향)
-    const TURN = { start: 128.971, v: 1.3,
-      rev: [{ d: -1, k: 0.933, len: 7.358 }, { d: -1, k: 0.618, len: 0.951 }, { d: -1, k: -0.199, len: 0.286 }, { d: -1, k: 0.294, len: 0.613 }],
-      exit: [{ d: 1, k: 0.867, len: 7.352 }, { d: 1, k: 0.247, len: 7.183 }] };
-    const PAR = { start: 176.58, v: 1.1,
+    // 자동 시연 조종 스크립트 (v13 실측 치수로 재조정)
+    const TURN = { start: 0, v: 1.3,
+      rev: [{ d: -1, k: 1.0, len: 7.128 }, { d: -1, k: 0.772, len: 1.555 }, { d: -1, k: -0.241, len: 0.213 }, { d: -1, k: 0.247, len: 0.741 }],
+      exit: [{ d: 1, k: 0.94, len: 7.873 }, { d: 1, k: 0.203, len: 6.269 }] };
+    TURN.start = M.turnOpen + 9.06;
+    const PAR = { start: M.parS + 24.66, v: 1.1,
       rev: [{ d: -1, k: 0.25, len: 12.8 }, { d: -1, k: -0.41, len: 7.44 }],
       exit: [{ d: 1, k: -0.7, len: 6.25 }, { d: 1, k: 0.7, len: 6.8 }] };
     const c = {
       id: 'large', name: '1종 대형', label: '1종 대형 (버스)', specKey: 'bus',
-      desc: '버스 10.9×2.5m · 출발→굴절→곡선→방향전환→평행주차→기어변속→십자형 교차로→횡단보도→철길건널목→경사로→종료 (별표 23)',
+      desc: '버스 10.9×2.5m · 출발→굴절→곡선→방향전환→평행주차→[우회전] 기어변속→교차로→횡단보도→철길건널목→[우회전] 경사로→종료 (별표 23 · 순환형 배치)',
       pass: 80, totalTime: 600, segs: R.segs, len: R.len, marks: M, widths: R.widths,
       badges: [{ k: '굴절', l: '굴절' }, { k: '곡선', l: '곡선' }, { k: '직각', l: '방향전환' }, { k: '평행', l: '평행' }],
       zones: [
-        Z(M.turnOpen, M.turnOpenE, 2.6, 2.6 + 8.0, { kind: 'bay', shape: 'rect', label: '방향전환 차고 5.2×8.0', check: { lat: turnCheck }, corner: 1.5 }),
+        Z(M.turnOpen, M.turnOpenE, 2.6, 2.6 + 8.0, { kind: 'bay', shape: 'rect', label: '방향전환 차고 8.0×8.0', check: { lat: turnCheck }, corner: 1.5 }),
         Z(M.parS, M.parE, 3.5, 3.5 + 3.5, { kind: 'bay', shape: 'parallel', label: '평행주차 15.0×3.5', check: { lat: parCheck }, curb: 3.5 + 3.5 + 0.4 }),
         Z(M.parE + 3.0, M.parE + 18.0, 3.5, 3.5 + 3.5, { kind: 'deco', shape: 'parallel', allow: false, curb: 3.5 + 3.5 + 0.4 })
       ],
@@ -266,10 +272,10 @@
         T(1, '출발 코스', { s0: 0, s1: M.m1, tl: 0, pen: 5, rule: { startWithin: 20 }, text: '출발선(50cm 백색선)을 지나 차로 중앙으로 진입합니다. 출발 2~10m 앞 최고속도제한표지에 주의하세요.' }),
         T(2, '굴절 코스', { badge: '굴절', s0: M.m1, s1: M.m2, tl: 120, pen: 5, text: '폭 4.7m·모퉁이 사이 15.0m·출입구 쪽 6.0m·모퉁이 반경 1.5m 굴절 코스입니다. 전진으로 진입해 검지선 접촉 없이 통과하세요. (지정시간 2분)' }),
         T(3, '곡선 코스', { badge: '곡선', s0: M.m2, s1: M.m4, tl: 120, pen: 5, text: '폭 4.2m·외측원주 반경 10.0m·3/8(135°) 원호가 이어지는 S자 곡선입니다. 앞바퀴를 검지선 안쪽에 맞춰 천천히 통과하세요. (지정시간 2분)' }),
-        T(4, '방향전환 코스', { badge: '직각', s0: M.m4, s1: M.m7, tl: 120, pen: 5, completeOnStop: true, rule: { stops: [{ centerFrom: M.turnOpen, centerTo: M.turnOpenE, rearLatFrom: turnCheck - 0.3, rearLatTo: turnCheck + 0.3, hold: 0.8, label: '방향전환 차고 확인선 접촉' }] }, text: '폭 5.2m·차고 길이 8.0m·출입구 쪽 8.0m·모퉁이 반경 1.5m T자 코스입니다. 전진 진입 후 후진으로 차고 확인선(후미 1m 안쪽)에 뒷바퀴를 접촉시키고 전진으로 되돌아 나옵니다. (지정시간 2분)' }),
+        T(4, '방향전환 코스', { badge: '직각', s0: M.m4, s1: M.m7, tl: 120, pen: 5, completeOnStop: true, rule: { stops: [{ centerFrom: M.turnOpen, centerTo: M.turnOpenE, rearLatFrom: turnCheck - 0.3, rearLatTo: turnCheck + 0.3, hold: 0.8, label: '방향전환 차고 확인선 접촉' }] }, text: '폭 5.2m·차고 길이 8.0m·출입구 쪽 길이 8.0m·모퉁이 반경 1.5m T자 코스입니다. 전진 진입 후 후진으로 차고 확인선(후미 1m 안쪽)에 뒷바퀴를 접촉시키고 전진으로 되돌아 나옵니다. (지정시간 2분)' }),
         T(5, '평행주차 코스', { badge: '평행', s0: M.m7, s1: M.m8, tl: 120, pen: 5, claim: 10, completeOnStop: true, rule: { stops: [{ centerFrom: M.parS + 1.0, centerTo: M.parE - 1.0, latFrom: parCheck - 1.02 - 0.22, latTo: parCheck - 1.02 + 0.22, hold: 0.8, label: '평행주차 확인선 접촉' }] }, text: '폭 3.5m·길이 15.0m 평행주차 구획입니다. 후진으로 진입해 바깥 황색선 0.3m 안쪽 확인선에 바퀴를 접촉시킨 뒤 전진으로 빠져나옵니다. (확인선 미접촉·전진 진입 −10, 지정시간 2분)' }),
         T(6, '기어변속 코스', { s0: M.m8, s1: M.m9, tl: 0, pen: 5, rule: { minSpeed: 20 }, text: '70m 직선 구간에 설치된 40m 기어변속 코스입니다. 시속 20km 이상을 유지하며 2단→3단으로 변속한 뒤 3단→2단으로 변속해 통과합니다.' }),
-        T(7, '십자형 교차로', { s0: M.m9, s1: M.m10, tl: 0, pen: 5, claim: 5, rule: { sudden: { triggerS: M.m9 + 14.0, within: 2.0, hold: 1.6, label: '돌발 급정지' }, stops: [{ frontFrom: M.j0 - 4.9, frontTo: M.j0 - 3.8, hold: 0.8, label: '횡단보도 정지선 정지' }] }, text: '모퉁이 반경 6m의 십자형 교차로입니다. 횡단보도(2m) 2m 전 정지선(30cm) 1m 이내에 앞범퍼를 맞춰 정지하고, 돌발등이 켜지면 2초 이내 급정지 후 비상점멸등을 켜고 대기합니다.' }),
+        T(7, '십자형 교차로', { s0: M.m9, s1: M.m10, tl: 0, pen: 5, claim: 5, rule: { sudden: { triggerS: M.j0 - 12.0, within: 2.0, hold: 1.6, label: '돌발 급정지' }, stops: [{ frontFrom: M.j0 - 4.9, frontTo: M.j0 - 3.8, hold: 0.8, label: '횡단보도 정지선 정지' }] }, text: '모퉁이 반경 6m의 십자형 교차로입니다. 횡단보도(2m) 2m 전 정지선(30cm) 1m 이내에 앞범퍼를 맞춰 정지하고, 돌발등이 켜지면 2초 이내 급정지 후 비상점멸등을 켜고 대기합니다.' }),
         T(8, '횡단보도 코스', { s0: M.m10, s1: M.m11, tl: 0, pen: 5, claim: 5, rule: { stops: [{ frontFrom: M.ped0 - 2.9, frontTo: M.ped0 - 1.8, hold: 0.8, label: '횡단보도 정지선 정지' }] }, text: '너비 4m 횡단보도 2m 전 정지선(30cm) 1m 이내에 정지한 뒤 좌우를 살피고 통과합니다.' }),
         T(9, '철길건널목 코스', { s0: M.m11, s1: M.m12, tl: 0, pen: 5, claim: 5, rule: { stops: [{ frontFrom: M.rail0 - 2.9, frontTo: M.rail0 - 1.8, hold: 0.8, label: '철길건널목 정지' }] }, text: '철길건널목 2m 전 정지선(30cm)에 일시정지해 좌우를 확인한 뒤 통과합니다.' }),
         T(10, '경사로 코스', { s0: M.m12, s1: M.m13, tl: 0, pen: 5, claim: 10, rule: { stops: [{ frontFrom: M.ramp0 + 1.0, frontTo: M.ramp1 - 1.0, hold: 1.2, label: '경사로 정지구간 정지' }] }, text: '높이 1.5m·오르막 11%·정상 4m·내리막 8% 경사로입니다. 경사구획선 사이 정지구간(오르막 1m 지점~상부곡선 1m 전)에 앞범퍼를 맞춰 3초 이상 정지한 뒤 50cm 이상 밀리지 않고 출발하세요.' }),
@@ -288,14 +294,14 @@
         { step: 4, script: PAR.exit.map(o => Object.assign({ v: PAR.v }, o)), wait: 0.4 },
         { step: 4, to: M.m8, vmax: 5.2, wait: 0.4 },
         { step: 5, to: M.m9, vmax: 10.5, roll: true },                             // 기어변속 40m · 20km/h 이상
-        { step: 6, to: M.m9 + 14.0 + 3.2 - hlB, vmax: 10, wait: 2.2 },              // 돌발 급정지 (트리거 전방 14m)
-        { step: 6, to: (M.j0 - 4) + 0.5 - hlB, vmax: 7.5, wait: 1.4 },             // 교차로 정지선
+        { step: 6, to: M.j0 - 12.0 + 3.2 - hlB, vmax: 9, wait: 2.2 },              // 돌발 급정지 (트리거 전방 3.2m)
+        { step: 6, to: (M.j0 - 4) - 0.3 - hlB, vmax: 7.5, wait: 1.4 },             // 교차로 정지선 (앞범퍼 j0-4.3)
         { step: 6, to: M.m10, vmax: 8, wait: 0.3 },
-        { step: 7, to: (M.ped0 - 2) + 0.5 - hlB, vmax: 8, wait: 1.4 },             // 횡단보도 정지선
+        { step: 7, to: (M.ped0 - 2) - 0.3 - hlB, vmax: 8, wait: 1.4 },             // 횡단보도 정지선 (앞범퍼 ped0-2.3)
         { step: 7, to: M.m11, vmax: 8, wait: 0.3 },
-        { step: 8, to: (M.rail0 - 2) + 0.5 - hlB, vmax: 8, wait: 1.4 },            // 철길 정지선
+        { step: 8, to: (M.rail0 - 2) - 0.3 - hlB, vmax: 8, wait: 1.4 },            // 철길 정지선 (앞범퍼 rail0-2.3)
         { step: 8, to: M.m12, vmax: 7.5, wait: 0.3 },
-        { step: 9, to: (M.ramp0 + 1.0) + 4.5 - hlB, vmax: 7, wait: 2.2 },          // 경사로 정지구간 (앞범퍼 346)
+        { step: 9, to: (M.ramp0 + 1.0) + 4.5 - hlB, vmax: 7, wait: 2.2 },          // 경사로 정지구간
         { step: 9, to: M.m13, vmax: 7.5, wait: 0.3 },
         { step: 10, to: finishLine, vmax: 7, wait: 2.0 }
       ]
@@ -303,7 +309,9 @@
     return c;
   }
 
-  /* ═════════════ 2·3) 1종 보통(트럭) / 2종 보통 오토(승용) — 별표 23 「1의2」 ═════════════ */
+  /* ═════════════ 2·3) 1종 보통(트럭) / 2종 보통 오토(승용) — 별표 23 「1의2」 ═════════════
+     v13 배치: 남쪽 도로(출발·경사로) → 우회전 북(신호교차로) → 우회전 서(직각주차·돌발) →
+     우회전 남(가속·종료)으로 꺾이며 순환하는 C자형 콤팩트 시험장. */
   function courseCommon(id, name, label, specKey, pass) {
     const B = RB();
     B.st(14, 7.0); B.mk('m1');                                    // 가. 출발
@@ -313,11 +321,13 @@
     B.st(4.0, 7.0); B.mk('ramp2');
     B.st(12.5, 7.0); B.mk('ramp3');
     B.st(8, 7.0); B.mk('m2');
-    // 마. 신호교차로 : 모퉁이 반경 4 · 횡단보도 2m · 정지선 30cm(2m 전)
-    B.st(14, 7.0); B.mk('j0');
+    // ── 우회전(북) → 마. 신호교차로 : 모퉁이 반경 4 · 횡단보도 2m · 정지선 30cm(2m 전)
+    B.arc(9, -90, 7.0);
+    B.st(12, 7.0); B.mk('j0');
     B.st(7.0, 7.0); B.mk('j1');
-    B.st(10, 7.0); B.mk('m3');
-    // 라. 직각주차 : 도로 폭 3.5 · 차고 폭 3.0 · 차고 길이 4.8 · 출입구 쪽 4.8 · 모퉁이 반경 1.0 · 확인선 1.0
+    // ── 우회전(서) → 라. 직각주차 : 도로 폭 3.5 · 차고 폭 3.0 · 차고 길이 4.8 · 출입구 쪽 4.8 · 모퉁이 1.0 · 확인선 1.0
+    B.arc(9, -90, 7.0);
+    B.st(6, 7.0); B.mk('m3');
     B.st(2, 3.5, 2); B.mk('raS');
     B.st(4.8, 3.5); B.mk('raOpen');
     B.st(3.0, 3.5); B.mk('raOpenE');
@@ -326,7 +336,9 @@
     // 돌발상황 (직선 도로)
     B.st(8, 7.0); B.mk('sud0');
     B.st(24, 7.0); B.mk('m5');
-    // 다. 가속코스 : 직선 40m · 20km/h 이상
+    // ── 우회전(남) → 다. 가속코스 : 직선 40m · 20km/h 이상
+    B.st(10, 7.0);
+    B.arc(9, -90, 7.0);
     B.st(10, 7.0); B.mk('acc0');
     B.st(40, 7.0); B.mk('acc1');
     B.st(10, 7.0); B.mk('m6');
@@ -337,16 +349,17 @@
     const raCheck = 1.75 + 4.8 - 1.0;                             // 5.55
     const SP = EX.SPECS[specKey], hl = SP.L / 2;
     // 직각주차(차고 폭 3.0 · 깊이 4.8 · 모퉁이 1.0 · 확인선 1.0) 자동 시연 조종 스크립트
+    // 국소 기하(폭 3.5→3.0 개구부→3.5, 깊이 4.8)는 v12와 동일하므로 시작점만 raOpen 기준으로 이동
     const RA = specKey === 'truck'
-      ? { start: 98.855, v: 1.5,
+      ? { start: M.raOpen + 6.56, v: 1.5,
           rev: [{ d: -1, k: 0.548, len: 1.479 }, { d: -1, k: 0.175, len: 2.995 }, { d: 1, k: -0.349, len: 1.2 }, { d: -1, k: 0.934, len: 4.414 }],
           exit: [{ d: 1, k: 0.927, len: 4.074 }, { d: 1, k: 0.718, len: 2.061 }] }
-      : { start: 98.309, v: 1.6,
+      : { start: M.raOpen + 6.01, v: 1.6,
           rev: [{ d: -1, k: 0.567, len: 2.043 }, { d: -1, k: 0.943, len: 2.388 }, { d: 1, k: -0.266, len: 0.4 }, { d: -1, k: 0.923, len: 2.578 }],
           exit: [{ d: 1, k: 0.848, len: 7.6 }, { d: 1, k: -0.088, len: 6.151 }] };
     const c = {
       id, name, label, specKey,
-      desc: (specKey === 'truck' ? '수동 1t 트럭 5.18×1.74m' : '오토 승용차 4.64×1.80m') + ' · 출발→경사로→신호교차로→직각주차→돌발→가속→종료 (별표 23)',
+      desc: (specKey === 'truck' ? '수동 1t 트럭 5.18×1.74m' : '오토 승용차 4.64×1.80m') + ' · 출발→경사로→[우회전] 신호교차로→직각주차→돌발→[우회전] 가속→종료 (별표 23 · 순환형 배치)',
       pass, totalTime: 300, segs: R.segs, len: R.len, marks: M, widths: R.widths,
       badges: [{ k: '경사로', l: '경사로' }, { k: '교차로', l: '교차로' }, { k: '직각', l: '직각' }, { k: '돌발', l: '돌발' }],
       zones: [Z(M.raOpen, M.raOpenE, 1.75, 1.75 + 4.8, { kind: 'bay', shape: 'rect', label: '직각주차 차고 3.0×4.8', check: { lat: raCheck }, corner: 1.0 })],
@@ -364,17 +377,17 @@
       ],
       plan: [
         { step: 0, to: M.m1, vmax: 6.5, wait: 1.0 },
-        { step: 1, to: 25 - hl, vmax: 6, wait: 2.0 },              // 경사로 정지구간 (앞범퍼 25m ∈ [21, 29])
+        { step: 1, to: M.ramp0 + 1.0 + 4.5 - hl, vmax: 6, wait: 2.0 },   // 경사로 정지구간 (앞범퍼 = ramp0+5.5)
         { step: 1, to: M.m2, vmax: 7, wait: 0.4 },
-        { step: 2, to: 64.2 - hl, vmax: 6, wait: 1.4 },            // 교차로 정지선
+        { step: 2, to: (M.j0 - 4) - 0.3 - hl, vmax: 6, wait: 1.4 },      // 교차로 정지선 (앞범퍼 j0-4.3)
         { step: 2, to: M.m3, vmax: 7, wait: 0.3 },
-        { step: 3, to: RA.start, vmax: 5.2, wait: 0.8 },           // 직각주차 진입 전 정지
+        { step: 3, to: RA.start, vmax: 5.2, wait: 0.8 },                 // 직각주차 진입 전 정지
         { step: 3, script: RA.rev.map(o => Object.assign({ v: RA.v }, o)), wait: 1.6 },
         { step: 3, script: RA.exit.map(o => Object.assign({ v: RA.v }, o)), wait: 0.4 },
         { step: 3, to: M.m4, vmax: 6, wait: 0.4 },
-        { step: 4, to: M.sud0 + 4.0 - hl, vmax: 4.8, wait: 2.2 },  // 돌발상황 정지 (전방 감지 후 2초 이내)
+        { step: 4, to: M.sud0 + 4.0 - hl, vmax: 4.8, wait: 2.2 },        // 돌발상황 정지
         { step: 4, to: M.m5, vmax: 6.5, wait: 0.3 },
-        { step: 5, to: M.m6, vmax: 11.5, wait: 0.4 },
+        { step: 5, to: M.m6, vmax: 11.5, roll: true },
         { step: 6, to: finishLine, vmax: 7, wait: 2.0 }
       ]
     };
@@ -399,17 +412,19 @@
     B.st(6, 3.8); B.mk('detachE');
     B.st(3, 4.4, 3); B.mk('m5');
     // 라. 방향전환 B형 : 폭 4.4 · 차고 길이 8.0 · 출입구 쪽 8.0 · 모퉁이 반경 1.5 · 확인선 간격 1.0
+    B.st(8.0, 4.4); B.mk('turnA');
     B.st(8.0, 4.4); B.mk('turnOpen');
-    B.st(4.4, 4.4); B.mk('turnOpenE');
+    B.st(8.0, 4.4); B.mk('turnOpenE');
     B.st(5.0, 4.4); B.mk('m6');
-    B.st(6, 4.4); B.mk('m7');
+    B.st(8, 4.4); B.mk('m7');
     const R = B.out(); const M = R.marks;
     const finishLine = M.m7 - 2.0;
     const turnCheck = 2.2 + 8.0 - 1.0;                            // 9.2
-    // 자동 시연 스크립트 (B형 방향전환 : 차고 폭 4.4 · 깊이 8.0 · 확인선 1.0)
-    const WR = { start: 135.792, v: 1.2,
-      rev: [{ d: -1, k: 0.63, len: 5.216 }, { d: -1, k: 0.488, len: 3.493 }, { d: -1, k: 0.058, len: 0.725 }, { d: -1, k: 0.552, len: 0.57 }],
-      exit: [{ d: 1, k: 0.428, len: 4.615 }, { d: 1, k: 0.611, len: 5.503 }] };
+    // 자동 시연 스크립트 (B형 방향전환 : 개구부 8.0 · 깊이 8.0 · 확인선 1.0) — v13 실측 재조정
+    const WR = { start: 0, v: 1.2,
+      rev: [{ d: -1, k: 0.71, len: 8.476 }, { d: -1, k: 0.751, len: 3.192 }, { d: -1, k: -0.128, len: 0.072 }, { d: -1, k: 0.512, len: 1.061 }],
+      exit: [{ d: 1, k: 0.775, len: 8.38 }, { d: 1, k: 0.453, len: 5.525 }] };
+    WR.start = M.turnOpen + 5.97;
     const c = {
       id: 'wrecker', name: '특수 구난차', label: '특수 구난차 (렉카 B형)', specKey: 'wrecker',
       desc: '렉카 5.0×2.19m + 피견인차 3.95m · 연결→굴절(4.3)→곡선(3.8)→분리→방향전환(4.4)→종료 (별표 23 B형)',
@@ -516,9 +531,9 @@
     B.st(46, 10.0); B.mk('m1');
     const R = B.out(); const M = R.marks;
     const A = 45.0;                                               // A 확인선 (차로 끝 1m 안쪽)
-    const garS0 = 46 - 17.4;                                      // 28.6 = 차고 개구부 상단(입구 쪽 길이 17.4)
-    const garS1 = garS0 - 3.6;                                    // 25.0 = 차고 폭 3.6
-    const apronS0 = 46 - 25;                                      // 21.0 = 높이 25
+    const garS1 = 17.4;                                           // 출발점에서 차고 입구(아래변)까지 = 입구 쪽 길이 17.4
+    const garS0 = garS1 + 3.6;                                    // 21.0 = 차고 폭 3.6
+    const apronS0 = garS0;                                        // 21.0 = 높이 25 (여유 폭 12는 차고 위쪽 25m)
     const garDepth = 9.7, apronW = 12;
     const Bline = -(5 + garDepth - 1.0);                          // -13.7 (차고 후미 1m 안쪽)
     const c = {
@@ -528,7 +543,7 @@
       badges: [{ k: 'A전진', l: 'A전진' }, { k: 'B후진', l: 'B후진' }, { k: '재전진', l: '재전진' }, { k: '분리', l: '분리' }],
       zones: [
         Z(apronS0, 46, -5 - apronW, -5, { kind: 'apron', shape: 'apron', label: '여유 폭 12 (높이 25)', allow: true }),
-        Z(garS1, garS0, -5 - garDepth, -5, { kind: 'bay', shape: 'rect', label: '차고 9.7×3.6', check: { lat: Bline }, corner: 0 , side: -1 })
+        Z(garS1, garS0, -5 - garDepth, -5, { kind: 'bay', shape: 'rect', label: '차고 9.7×3.6 (벽으로 막힌 T자)', check: { lat: Bline }, corner: 0 , side: -1 })
       ],
       A, Bline, garS0, garS1, apronS0, garDepth, apronW, finishLine: null,
       steps: [
@@ -542,7 +557,7 @@
       plan: [
         { step: 0, to: 40, vmax: 5, roll: true },
         { step: 1, to: A - 2.8, vmax: 3.2, wait: 1.5 },
-        { step: 2, script: [{ d: -1, k: 0.363, len: 3.298, v: 1.2 }, { d: -1, k: 0.701, len: 2.185, v: 1.2 }, { d: -1, k: -0.626, len: 7.7, v: 1.2 }, { d: -1, k: -0.846, len: 7.867, v: 1.2 }], wait: 1.8 },
+        { step: 2, script: [{ d: -1, k: 0.066, len: 8.443, v: 1.2 }, { d: -1, k: 0.247, len: 1.983, v: 1.2 }, { d: -1, k: 0.624, len: 1.983, v: 1.2 }, { d: -1, k: -0.686, len: 7.913, v: 1.2 }, { d: -1, k: -0.898, len: 8.323, v: 1.2 }], wait: 1.8 },
         { step: 3, to: A - 2.8, vmax: 2.8, wait: 1.5 },
         { step: 4, rev: true, to: 10, vmax: 1.9, wait: 2.2 }
       ]

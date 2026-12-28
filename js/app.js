@@ -24,6 +24,12 @@
 
   let renderer, canvas, camera, wheelRotEl = null;
   function moveToward(cur, tgt, step) { return cur < tgt ? Math.min(tgt, cur + step) : Math.max(tgt, cur - step); }
+  /* 터치 핸들 셀프 센터링 — 손을 떼면 0°로 부드럽게 복귀 (정지 시 450°→0° 약 0.4초, 속도가 빠를수록 조금 더 빠르게) */
+  function selfCenterStep(deg, dt, spdK) {
+    if (!deg) return 0;
+    const rate = U.clamp(Math.abs(deg) * 10, 520, 1500) * (spdK || 1) * dt;
+    return Math.abs(deg) <= rate ? 0 : deg - Math.sign(deg) * rate;
+  }
 
   /* ───────────── 사운드 (간단한 엔진음) ───────────── */
   function ensureAudio() {
@@ -487,8 +493,9 @@
     camera.up.set(0, 1, 0);
     if (S.mode === 'map') {
       const b = S.world.bounds;
-      const F = S.mapFocus || { cx: b.cx, cz: b.cz, span: Math.hypot(b.w, b.d) * 1.32 + 26 };
+      const F = S.mapFocus || { cx: b.cx, cz: b.cz, span: (Math.max(b.w, b.d) + 52) * 3.55 };
       const span = F.span;
+      S._mapSpan = span;
       const zm = S.zoom;
       const D = span * 0.55 * zm, H = span * 1.3 * zm;
       camera.fov = 42; camera.near = 1; camera.far = 4000;
@@ -637,6 +644,7 @@
     requestAnimationFrame(frame);
     if (!S.world) return;
     const now = nowMs / 1000;
+    const rawDt = Math.min(0.3, lastT ? now - lastT : 0.016);   // 실제 경과 시간 (핸들 셀프 센터링용 — 프레임률과 무관)
     let dt = Math.min(0.05, lastT ? now - lastT : 0.016);
     lastT = now;
     S.time += dt; frameN++;
@@ -663,7 +671,7 @@
       if (!S.wheelDragging) {
         if (left && !right) { S.wheelDeg = moveToward(S.wheelDeg, -450, 760 * dt); S.wheelLatch = false; }
         else if (right && !left) { S.wheelDeg = moveToward(S.wheelDeg, 450, 760 * dt); S.wheelLatch = false; }
-        else if (!S.wheelLatch) S.wheelDeg = moveToward(S.wheelDeg, 0, 680 * dt);
+        else if (!S.wheelLatch) S.wheelDeg = selfCenterStep(S.wheelDeg, rawDt, 1 + 1.1 * Math.abs(sim.st.v) / spec.vmax);
       }
       const steerIn = U.clamp(S.wheelDeg / 450, -1, 1);
       // 수동 단수 최고속도 제한 (1단 18 · 2단 38 km/h)
@@ -713,6 +721,10 @@
 
     // 카메라
     updateMainCamera(pose, dt);
+    // 입체 지도(탑뷰)에서는 먼 거리에서도 또렷하게 — 안개 해제
+    const fog = S.world.scene.fog;
+    if (fog) { const mp = S.mode === 'map'; fog.near = mp ? 1400 : 190; fog.far = mp ? 2600 : 520; }
+    if (S.world.clouds) S.world.clouds.visible = S.mode !== 'map';
     if (S.mode !== 'map' && S.showMirror) updateMirrorCams(pose);
     camera.updateProjectionMatrix();
 
@@ -882,7 +894,7 @@
     });
     const endWheel = e => {
       if (e.pointerId !== S.wheelPtr) return;
-      S.wheelPtr = null; S.wheelDragging = false; wheelWrap.classList.remove('drag');
+      S.wheelPtr = null; S.wheelDragging = false; S.wheelLatch = false; wheelWrap.classList.remove('drag');
     };
     wheelWrap.addEventListener('pointerup', endWheel);
     wheelWrap.addEventListener('pointercancel', endWheel);
@@ -905,12 +917,12 @@
     function cleanupPointer(id) {
       if (S.ped.gas.delete(id) && !S.ped.gas.size) $('pedGas').classList.remove('down');
       if (S.ped.brake.delete(id) && !S.ped.brake.size) $('pedBrake').classList.remove('down');
-      if (S.wheelPtr === id) { S.wheelPtr = null; S.wheelDragging = false; wheelWrap.classList.remove('drag'); }
+      if (S.wheelPtr === id) { S.wheelPtr = null; S.wheelDragging = false; S.wheelLatch = false; wheelWrap.classList.remove('drag'); }
     }
     function releaseAllPointers() {
       S.ped.gas.clear(); S.ped.brake.clear();
       $('pedGas').classList.remove('down'); $('pedBrake').classList.remove('down');
-      S.wheelPtr = null; S.wheelDragging = false; wheelWrap.classList.remove('drag');
+      S.wheelPtr = null; S.wheelDragging = false; S.wheelLatch = false; wheelWrap.classList.remove('drag');
       S.camPtrs.clear(); S.camDragId = null; S.camPinchD = 0; S.dragging = false; S.camMoved = 0;
     }
     // 시점 상태 표기

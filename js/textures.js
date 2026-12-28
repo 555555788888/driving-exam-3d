@@ -66,12 +66,12 @@
     const img = g.createImageData(512, 512), d = img.data, r = U.rng(777);
     for (let i = 0; i < 512 * 512; i++) {
       const n = r();
-      d[i * 4] = 86 + n * 40; d[i * 4 + 1] = 150 + n * 46; d[i * 4 + 2] = 38 + n * 24; d[i * 4 + 3] = 255;
+      d[i * 4] = 78 + n * 30; d[i * 4 + 1] = 106 + n * 36; d[i * 4 + 2] = 64 + n * 24; d[i * 4 + 3] = 255;
     }
     g.putImageData(img, 0, 0);
     for (let k = 0; k < 2600; k++) {
       const x = r() * 512, y = r() * 512;
-      g.strokeStyle = r() > 0.5 ? 'rgba(150,205,70,.35)' : 'rgba(42,105,30,.35)';
+      g.strokeStyle = r() > 0.5 ? 'rgba(132,165,96,.30)' : 'rgba(56,84,46,.30)';
       g.lineWidth = 1.2; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (r() - 0.5) * 5, y - 4 - r() * 6); g.stroke();
     }
     return cache.grass = tex(c);

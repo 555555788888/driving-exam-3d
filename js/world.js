@@ -253,11 +253,27 @@
     const bw = Math.max(b.w, b.d, 120) + 150;
     const cx = b.cx, cz = b.cz;
 
-    // 잔디
+    // 잔디 (차분한 톤 #5d7d4d — 시험장 부지 바깥에만 보인다)
     const grassTex = TX.grass().clone(); grassTex.needsUpdate = true; grassTex.repeat.set(bw / 7, bw / 7);
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(bw, bw), std(0xffffff, 0.95, 0.0, { map: grassTex }));
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(bw, bw), std(0xd9ddd2, 0.95, 0.0, { map: grassTex }));
     ground.rotation.x = -Math.PI / 2; ground.position.set(cx, 0, cz); ground.receiveShadow = true;
     scene.add(ground);
+    // 시험장 부지: 연회색 콘크리트 패드 (#b8bec4) — 도로·차고·교차로 확장을 모두 덮는다
+    const PAD = 26;
+    const padX0 = b.x0 - PAD, padX1 = b.x1 + PAD, padZ0 = b.z0 - PAD, padZ1 = b.z1 + PAD;
+    const padTex = TX.concrete().clone(); padTex.needsUpdate = true; padTex.repeat.set((padX1 - padX0) / 8, (padZ1 - padZ0) / 8);
+    const pad = new THREE.Mesh(new THREE.PlaneGeometry(padX1 - padX0, padZ1 - padZ0), std(0xb9bfc4, 0.95, 0.0, { map: padTex }));
+    pad.rotation.x = -Math.PI / 2; pad.position.set((padX0 + padX1) / 2, 0.006, (padZ0 + padZ1) / 2); pad.receiveShadow = true;
+    scene.add(pad);
+    // 외곽 안전 펜스 (부지 둘레 낮은 콘크리트 방호벽 + 노란 띠)
+    const fenceMat = std(0xc7ccd0, 0.9), fenceTop = std(0xf2c21a, 0.6);
+    function fenceRun(xa, za, xb, zb) {
+      const len = Math.hypot(xb - xa, zb - za), yaw = Math.atan2(zb - za, xb - xa);
+      const m = new THREE.Mesh(unitBox, fenceMat); m.scale.set(len, 0.7, 0.35); m.position.set((xa + xb) / 2, 0.35, (za + zb) / 2); m.rotation.y = -yaw; m.castShadow = true; scene.add(m);
+      const t = new THREE.Mesh(unitBox, fenceTop); t.scale.set(len, 0.1, 0.39); t.position.set((xa + xb) / 2, 0.75, (za + zb) / 2); t.rotation.y = -yaw; scene.add(t);
+    }
+    fenceRun(padX0, padZ0, padX1, padZ0); fenceRun(padX1, padZ0, padX1, padZ1);
+    fenceRun(padX1, padZ1, padX0, padZ1); fenceRun(padX0, padZ1, padX0, padZ0);
     // 시험장 바깥 도로 느낌의 콘크리트 바닥 패드
     const mats = {
       asphalt: std(0xffffff, 0.92, 0.02, { map: TX.asphalt() }),
@@ -342,6 +358,30 @@
         roadG.add(ribbon(P, z.s0, z.s1, latF - dir * 0.14, latF, 0.036, mats.yellow));
         if (z.check) roadG.add(ribbon(P, z.s0 + 0.1, z.s1 - 0.1, z.check.lat - 0.1, z.check.lat + 0.1, 0.037, mats.white, { step: 0.25 }));
       }
+    }
+    // ── T자 막다른 차고 벽 (3면 벽 + 노란 검지선 상단) ──
+    const wallMat = std(0x9aa1a8, 0.9), wallTop = std(0xf2c21a, 0.6);
+    function wallAt(sA, latA, sB, latB, h, th) {
+      const pA = P.pt(sA, latA), pB = P.pt(sB, latB);
+      const len = Math.hypot(pB.x - pA.x, pB.z - pA.z); if (len < 0.05) return;
+      const yaw = Math.atan2(pB.z - pA.z, pB.x - pA.x);
+      const y = P.y((sA + sB) / 2);
+      const m = new THREE.Mesh(unitBox, wallMat); m.scale.set(len, h, th); m.position.set((pA.x + pB.x) / 2, y + h / 2, (pA.z + pB.z) / 2); m.rotation.y = -yaw; m.castShadow = true; m.receiveShadow = true; roadG.add(m);
+      const tp = new THREE.Mesh(unitBox, wallTop); tp.scale.set(len, 0.09, th + 0.05); tp.position.set((pA.x + pB.x) / 2, y + h + 0.045, (pA.z + pB.z) / 2); tp.rotation.y = -yaw; roadG.add(tp);
+    }
+    for (const z of zones) {
+      if (z.kind !== 'bay' || z.shape !== 'rect') continue;
+      const sd2 = (z.lat0 + z.lat1) / 2 < 0 ? -1 : 1;
+      const roadE = sd2 > 0 ? z.lat0 : z.lat1, farE = sd2 > 0 ? z.lat1 : z.lat0;
+      const r0 = (z.corner || 0) * (sd2 > 0 ? 1 : 0.5);
+      wallAt(z.s0, farE, z.s1, farE, 0.85, 0.3);                    // 후미 벽
+      wallAt(z.s0, roadE + sd2 * r0, z.s0, farE, 0.85, 0.3);        // 좌측 벽
+      wallAt(z.s1, roadE + sd2 * r0, z.s1, farE, 0.85, 0.3);        // 우측 벽
+    }
+    function inAnyZone(sv, lat, m) {
+      for (const z of zones) { if (z.kind === 'flare') continue;
+        if (sv > z.s0 - m && sv < z.s1 + m && lat > Math.min(z.lat0, z.lat1) - m && lat < Math.max(z.lat0, z.lat1) + m) return true; }
+      return false;
     }
     // 검지선(노란선) — 바깥 끝이 halfW(s)
     ribbonEx(P, 0, sEnd, sv => HW(sv) - 0.22, sv => HW(sv), 0.035, mats.yellow, gapsR, { step: 0.4 });
@@ -484,70 +524,73 @@
       const a = P.at(s), pt = P.pt(s, sd * (HW(s) + 2.9));
       if (tooClose(pt.x, pt.z, 1.3)) continue;
       if (P.dist(pt.x, pt.z) < HW(s) + 2.8) continue;
+      if (inAnyZone(s, sd * (HW(s) + 2.9), 0.9)) continue;
       const yaw = Math.atan2(sd * Math.sin(a.h), -sd * Math.cos(a.h));
       scene.add(makeLamp(pt.x, pt.z, yaw));
       placed.push([pt.x, pt.z, 0.8]);
     }
-    // 나무 (도로변 + 여유 공간)
-    for (let s = 5; s < sEnd; s += 9 + rnd() * 7) {
-      for (const sd of [1, -1]) {
-        if (rnd() < 0.35) continue;
-        const la = sd * (HW(s) + (sd > 0 ? 8.5 : 14.5) + rnd() * 4.5);
-        const pt = P.pt(s + rnd() * 4, la);
-        if (P.dist(pt.x, pt.z) < HW(s) + 5.0) continue;
-        if (tooClose(pt.x, pt.z, 1.6)) continue;
-        const kind = rnd() > 0.62 ? 'cone' : 'round';
-        const tree = makeTree(pt.x, pt.z, 0.58 + rnd() * 0.3, kind, rnd);
+    // 가로수 (부지 바깥 둘레에만 — 도로·차고 위에 절대 서지 않는다)
+    for (let q4 = 0; q4 < 4; q4++) {
+      for (let t = -0.46; t <= 0.47; t += 0.085) {
+        if (rnd() < 0.22) continue;
+        let x, z;
+        if (q4 === 0) { x = padX0 + t * (padX1 - padX0); z = padZ0 - 4.2; }
+        else if (q4 === 1) { x = padX1 + 4.2; z = padZ0 + t * (padZ1 - padZ0); }
+        else if (q4 === 2) { x = padX0 + t * (padX1 - padX0); z = padZ1 + 4.2; }
+        else { x = padX0 - 4.2; z = padZ0 + t * (padZ1 - padZ0); }
+        if (tooClose(x, z, 2.4)) continue;
+        const tree = makeTree(x, z, 0.66 + rnd() * 0.32, rnd() > 0.6 ? 'cone' : 'round', rnd);
         tree.rotation.y = rnd() * 6.28;
-        scene.add(tree);
-        placed.push([pt.x, pt.z, 1.3]);
+        scene.add(tree); placed.push([x, z, 1.5]);
       }
     }
 
-    // ── 시험장 본관 건물 (출발선 왼쪽) ──
+    // ── 시험장 본관 1동 + 관람석/대기동 (부지 바깥 남쪽) ──
     {
-      const s0 = Math.min(8, sEnd / 3), a = P.at(s0), pt = P.pt(s0, -(HW(s0) + 31));
-      const w = 24, d = 10, h = 9.5;
+      const bx = b.cx + b.w * 0.2, bz = padZ1 + 18;
+      const w = 26, d = 11, h = 9.5;
       const g = new THREE.Group();
       const t = TX.bldg('office').clone(); t.needsUpdate = true; t.repeat.set(3, 1);
       const main = new THREE.Mesh(unitBox, std(0xf2f1ec, 0.85, 0.03, { map: t })); main.scale.set(w, h, d); main.position.y = h / 2; main.castShadow = true; main.receiveShadow = true; g.add(main);
       const top = new THREE.Mesh(unitBox, std(0x2b6fc2, 0.7)); top.scale.set(w * 0.5, 2.0, d * 0.5); top.position.set(0, h + 1.0, 0); g.add(top);
       const sign = new THREE.Mesh(new THREE.BoxGeometry(w * 0.62, 1.5, 0.2), new THREE.MeshBasicMaterial({ map: TX.sign('운전면허시험장', '#1f55a3', '#ffffff', 512, 128) }));
       sign.position.set(0, h - 1.6, d / 2 + 0.12); g.add(sign);
-      // 입구 캐노피
       const can = new THREE.Mesh(unitBox, std(0x3b4652, 0.7)); can.scale.set(7, 0.3, 3); can.position.set(0, 3.3, d / 2 + 1.5); g.add(can);
       for (const px of [-3.1, 3.1]) { const col = new THREE.Mesh(unitBox, std(0xcfd3d8, 0.7)); col.scale.set(0.4, 3.3, 0.4); col.position.set(px, 1.65, d / 2 + 2.7); g.add(col); }
-      g.position.set(pt.x, 0, pt.z);
-      g.rotation.y = Math.atan2(-Math.cos(a.h - Math.PI / 2), Math.sin(a.h - Math.PI / 2));
-      // 정면(+Z)이 도로 방향(오른쪽)을 보게
-      g.rotation.y = Math.atan2(-Math.sin(a.h + Math.PI / 2) * -1, Math.cos(a.h)) + 0;
-      g.lookAt(P.at(s0).x, 0, P.at(s0).z); g.rotation.x = 0; g.rotation.z = 0;
-      scene.add(g);
-      placed.push([pt.x, pt.z, 15]);
+      g.position.set(bx, 0, bz); g.rotation.y = Math.PI;      // 정면이 부지(북쪽)를 본다
+      scene.add(g); placed.push([bx, bz, 16]);
+      // 관람석/대기동 (캐노피 + 벤치)
+      const gx = bx - 27, gz = padZ1 + 12;
+      const cy = new THREE.Group();
+      const roof = new THREE.Mesh(unitBox, std(0x3b6ea5, 0.7)); roof.scale.set(16, 0.3, 6); roof.position.y = 3.4; roof.castShadow = true; cy.add(roof);
+      for (const ccx of [-7.4, 0, 7.4]) for (const ccz of [-2.6, 2.6]) {
+        const col = new THREE.Mesh(unitBox, std(0xcfd3d8, 0.7)); col.scale.set(0.3, 3.4, 0.3); col.position.set(ccx, 1.7, ccz); cy.add(col);
+      }
+      const bench = new THREE.Mesh(unitBox, std(0x9aa1a8, 0.8)); bench.scale.set(15, 0.45, 0.6); bench.position.set(0, 0.5, 0.8); cy.add(bench);
+      cy.position.set(gx, 0, gz); scene.add(cy); placed.push([gx, gz, 9]);
     }
 
-    // ── 주변 건물들: 경로에서 충분히 떨어진 곳에 절차적 배치 ──
-    const margin = 16, HWM = 9;
+    // ── 주변 건물들: 시험장 부지(패드) 밖에만 절차적 배치 (도로·차고 위 겹침 0) ──
+    const HWM = 9;
     const tries = 260, wantB = Math.min(56, Math.round((b.w + b.d) / 8));
     let built = 0;
     for (let k = 0; k < tries && built < wantB; k++) {
       let x, z;
       const side = Math.floor(rnd() * 4);
-      if (side === 0) { x = b.x0 - margin - rnd() * 42; z = b.z0 - 20 + rnd() * (b.d + 40); }
-      else if (side === 1) { x = b.x1 + margin + rnd() * 42; z = b.z0 - 20 + rnd() * (b.d + 40); }
-      else if (side === 2) { x = b.x0 - 20 + rnd() * (b.w + 40); z = b.z0 - margin - rnd() * 42; }
-      else { x = b.x0 - 20 + rnd() * (b.w + 40); z = b.z1 + margin + rnd() * 42; }
+      if (side === 0) { x = padX0 - 9 - rnd() * 46; z = padZ0 - 20 + rnd() * (padZ1 - padZ0 + 40); }
+      else if (side === 1) { x = padX1 + 9 + rnd() * 46; z = padZ0 - 20 + rnd() * (padZ1 - padZ0 + 40); }
+      else if (side === 2) { x = padX0 - 20 + rnd() * (padX1 - padX0 + 40); z = padZ0 - 9 - rnd() * 46; }
+      else { x = padX0 - 20 + rnd() * (padX1 - padX0 + 40); z = padZ1 + 9 + rnd() * 46; }
       const pick = rnd();
       let style, w, d, h;
       if (pick < 0.34) { style = 'apt'; w = 15 + rnd() * 7; d = 11 + rnd() * 3; h = 32 + rnd() * 26; }
       else if (pick < 0.58) { style = 'office'; w = 14 + rnd() * 12; d = 11 + rnd() * 6; h = 12 + rnd() * 16; }
       else if (pick < 0.74) { style = 'glass'; w = 12 + rnd() * 8; d = 10 + rnd() * 5; h = 14 + rnd() * 18; }
       else { style = 'shop'; w = 8 + rnd() * 4; d = 6.5 + rnd() * 3; h = 4.4 + rnd() * 2.6; }
-      // 경로와의 거리 확인 (건물 네 모서리)
       const rad = Math.hypot(w, d) / 2;
-      const pd = P.dist(x, z);
-      if (pd < HWM + rad + 8) continue;
-      if (pd < HWM + rad + 26) { if (style === 'apt') h = Math.min(h, 15); else h = Math.min(h, 12); }
+      const outX = Math.max(padX0 - x, 0, x - padX1), outZ = Math.max(padZ0 - z, 0, z - padZ1);
+      if (Math.hypot(outX, outZ) < rad + 5) continue;          // 건물 전체가 부지 밖에 있어야 한다
+      if (P.dist(x, z) < HWM + rad + 8) continue;
       if (tooClose(x, z, rad + 2)) continue;
       let g;
       if (style === 'shop') {
@@ -555,8 +598,6 @@
         const sp = shops[Math.floor(rnd() * shops.length)];
         const cols = [0xf0e6d6, 0xe6edf2, 0xf2d9c9, 0xdfe8d8];
         g = makeShop(w, d, h, cols[Math.floor(rnd() * cols.length)], sp[0], sp[1], rnd);
-      } else if (style === 'house') {
-        g = makeHouse(w, d, h, 0xf2e9d8, 0xc4552e, rnd);
       } else {
         g = makeBuilding(w, d, h, style, rnd);
       }
@@ -566,11 +607,12 @@
       placed.push([x, z, rad]);
       built++;
     }
-    // 작은 집들 (오렌지 지붕) 몇 채 더
+    // 작은 집들 (오렌지 지붕) — 부지 밖에만
     for (let k = 0; k < 40; k++) {
-      const ang = rnd() * 6.28, rr = 30 + rnd() * 62;
-      const x = cx + Math.cos(ang) * (b.w / 2 + rr * 0.75), z = cz + Math.sin(ang) * (b.d / 2 + rr * 0.75);
-      if (P.dist(x, z) < HWM + 11) continue;
+      const ang = rnd() * 6.28, rr = 14 + rnd() * 56;
+      const x = cx + Math.cos(ang) * ((padX1 - padX0) / 2 + rr), z = cz + Math.sin(ang) * ((padZ1 - padZ0) / 2 + rr);
+      const outX = Math.max(padX0 - x, 0, x - padX1), outZ = Math.max(padZ0 - z, 0, z - padZ1);
+      if (Math.hypot(outX, outZ) < 10) continue;
       if (tooClose(x, z, 5)) continue;
       const w = 6 + rnd() * 2.5, d = 6 + rnd() * 2.5, h = 3.0 + rnd() * 1.2;
       const roofCols = [0xc4552e, 0xd0703a, 0xb24a2c, 0xcc6a36];
@@ -593,11 +635,12 @@
       scene.add(m);
     }
 
-    // 구름
+    // 구름 (입체 지도에서는 숨김)
+    const cloudG = new THREE.Group(); scene.add(cloudG);
     const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.92, fog: false });
     const cloudGeo = new THREE.SphereGeometry(1, 8, 6);
     for (let k = 0; k < 14; k++) {
-      const g = new THREE.Group();
+      const g = new THREE.Group(); cloudG.add(g);
       const n = 3 + Math.floor(rnd() * 3);
       for (let q = 0; q < n; q++) {
         const s = new THREE.Mesh(cloudGeo, cloudMat);
@@ -608,12 +651,13 @@
       const ang = rnd() * 6.28, rr = 90 + rnd() * 240;
       g.position.set(cx + Math.cos(ang) * rr, 95 + rnd() * 45, cz + Math.sin(ang) * rr);
       g.rotation.y = rnd() * 3;
-      scene.add(g);
+      /* cloud in group */
     }
 
     return {
       scene, sun: lights.sun, sunTarget: lights.sun.target, sky: lights.sky, hemi: lights.hemi, amb: lights.amb,
       roadGroup: roadG, guideGroup: guideG, guidePath: guide, bounds: b, groundY: 0,
+      clouds: cloudG, site: { x0: padX0, x1: padX1, z0: padZ0, z1: padZ1 }, placed: placed, P,
       updateSun(x, z) {
         lights.sun.position.set(x + 55, 95, z + 42);
         lights.sun.target.position.set(x, 0, z);
