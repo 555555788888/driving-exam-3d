@@ -245,18 +245,16 @@
       sim.locate(); EX.updateTow(sim.tow, st, spec);
       return;
     }
-    // 기어 전환 (정지 후 반대 페달 유지)
-    if (sim.gear === 'D' && input.rev && !input.fwd && st.v <= 0.05) {
-      sim.stopSwitch += dt; if (sim.stopSwitch > 0.45) { sim.gear = 'R'; sim.stopSwitch = 0; }
-    } else if (sim.gear === 'R' && input.fwd && !input.rev && st.v >= -0.05) {
-      sim.stopSwitch += dt; if (sim.stopSwitch > 0.45) { sim.gear = 'D'; sim.stopSwitch = 0; }
-    } else sim.stopSwitch = 0;
-
+    // 기어: P(주차 고정) · R(후진) · N(중립) · D(전진) — 기어는 버튼/키로만 바꾼다.
+    // D/R 모두 엑셀(input.fwd)이 체결된 방향의 구동, 브레이크(input.rev)가 제동이다.
     let motor = 0, brake = 0;
     if (sim.gear === 'D') { if (input.fwd) motor = 1; if (input.rev) brake = 1; }
-    else if (sim.gear === 'R') { if (input.rev) motor = -0.8; if (input.fwd) brake = 1; }
+    else if (sim.gear === 'R') { if (input.fwd) motor = -0.85; if (input.rev) brake = 1; }
+    else if (sim.gear === 'P') brake = 1;
     if (input.hand) brake = 1;
-    const steerCmd = U.clamp(input.steer, -1, 1) * spec.maxSteer * (sim.gear === 'R' ? 1 : 1);
+    // 수동 단수(1·2·3) 선택 시 해당 단수 최고속도 제한
+    if (motor > 0 && input.cap && st.v >= input.cap) motor = 0;
+    const steerCmd = U.clamp(input.steer, -1, 1) * spec.maxSteer;
     EX.integrate(st, spec, dt, motor, brake, steerCmd);
     sim.locate();
     EX.updateTow(sim.tow, st, spec);

@@ -7,18 +7,22 @@
   const S = {
     licId: 'large', course: null, world: null, vehicle: null, towObj: null,
     sim: null, traj: null, trajT: 0, trajSpeed: 1, trajPlaying: true,
-    mode: 'auto', camMode: 'diag', zoom: 1, orbitAz: 2.36, orbitEl: 0.42, mapAz: 0.42,
-    showTrail: false, showGuide: true, showMirror: true, showBanner: true, sound: true,
-    keys: {}, touch: { l: false, r: false, gas: false, brk: false },
+    mode: 'drive', camMode: 'diag', zoom: 1, orbitAz: 2.36, orbitEl: 0.42, mapAz: 0.42,
+    showTrail: false, showGuide: true, showMirror: true, showBanner: true, sound: true, showCtl: true,
+    keys: {}, ped: { gas: new Set(), brake: new Set() },
+    wheelDeg: 0, wheelPtr: null, wheelAng: 0, wheelDragging: false, wheelLatch: false,
+    blink: 0, hazard: false, stepSel: 0,
     dragging: false, dragX: 0, dragY: 0,
     pipRects: {}, mirrorCams: {}, pipEls: {},
     rollDist: 0, prevV: 0, lastHud: 0, lastStepShown: -1, lastScore: -1,
     hintT: 0, showHint: false, trailCount: 0, trailLastX: 0, trailLastZ: 0, trailMesh: null,
-    audio: null, time: 0, firstDrive: false, ready: false
+    audio: null, time: 0, firstDrive: false, ready: false,
+    lastWheelShown: null, lastFwShown: null, lastStepShownUi: null, lastGearSeen: null
   };
   W.__exam = S;
 
-  let renderer, canvas, camera;
+  let renderer, canvas, camera, wheelRotEl = null;
+  function moveToward(cur, tgt, step) { return cur < tgt ? Math.min(tgt, cur + step) : Math.max(tgt, cur - step); }
 
   /* ───────────── 사운드 (간단한 엔진음) ───────────── */
   function ensureAudio() {
@@ -86,8 +90,11 @@
     S.sim.onSudden = () => { toast('돌발! 즉시 정지하세요', 'bad'); blip(880, 0.25, 'sawtooth'); };
     S.sim.onReset = () => { S.rollDist = 0; clearTrail(); };
     S.traj = null; S.trajT = 0; S.trajPlaying = true; S.trajSpeed = 1;
-    S.lastStepShown = -1; S.lastScore = -1; S.showHint = false; S.firstDrive = false;
+    S.lastStepShown = -1; S.lastScore = -1; S.firstDrive = false;
+    S.showHint = (S.mode === 'drive');
     S.rollDist = 0; S.prevV = 0;
+    resetDriveCtl();
+    const dg = $('dGears'); if (dg) dg.classList.toggle('no-steps', course.spec.trans !== 'manual');
     clearTrail();
     // UI 메타
     $('brandTitle').textContent = course.name + ' 기능시험 3D';
@@ -111,6 +118,64 @@
     return S.traj;
   }
 
+  /* ───────────── 운전 조작 상태 (핸들 · 기어 · 등화 · 페달) ───────────── */
+  function driveInput() { // 첫 조작 → 키 힌트 배지 페이드
+    if (S.showHint) { S.showHint = false; $('hint').classList.remove('show'); }
+  }
+  function resetDriveCtl() {
+    S.wheelDeg = 0; S.wheelLatch = false; S.wheelDragging = false; S.wheelPtr = null;
+    S.blink = 0; S.hazard = false; S.stepSel = 0;
+    S.ped.gas.clear(); S.ped.brake.clear();
+    const pg = $('pedGas'), pb = $('pedBrake');
+    if (pg) pg.classList.remove('down'); if (pb) pb.classList.remove('down');
+    const dg = $('dGears'); if (dg) dg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.g === 'D'));
+    updateWheelUI(true);
+  }
+  function setGear(g) {
+    if (!S.sim) return;
+    S.sim.gear = g; S.sim.stopSwitch = 0;
+    if ((g === 'P' || g === 'N') && Math.abs(S.sim.st.v) < 0.5) S.sim.st.v = 0;
+    blip(g === 'R' ? 250 : 330, 0.07, 'square');
+    S.lastGearSeen = null;
+  }
+  function toggleBlink(dir) {
+    S.blink = S.blink === dir ? 0 : dir;
+    blip(S.blink ? 540 : 300, 0.05, 'square');
+  }
+  function toggleHazard() {
+    S.hazard = !S.hazard;
+    blip(600, 0.06, 'square');
+  }
+  function honk() {
+    ensureAudio();
+    blip(430, 0.16, 'square'); setTimeout(() => blip(430, 0.24, 'square'), 170);
+  }
+  function centerWheel() {
+    S.wheelDeg = 0; S.wheelLatch = false;
+    if (S.sim) S.sim.st.steer = 0;
+    updateWheelUI(true);
+  }
+  function setStep(n) {
+    if (!S.sim) return;
+    if (S.sim.spec.trans !== 'manual') return;
+    S.stepSel = S.stepSel === n ? 0 : n;
+    blip(480, 0.05, 'square');
+  }
+  function updateWheelUI(force) {
+    const w = Math.round(S.wheelDeg);
+    if (force || S.lastWheelShown !== w) {
+      S.lastWheelShown = w;
+      if (wheelRotEl) wheelRotEl.setAttribute('transform', 'rotate(' + w + ')');
+      const wd = $('wheelDegNum'); if (wd) wd.textContent = '핸들 ' + (w > 0 ? '+' : '') + w + '°';
+      const ww = $('wheelWrap'); if (ww) ww.setAttribute('aria-valuenow', String(w));
+    }
+    const fw = S.sim ? Math.round(S.sim.st.steer * 180 / Math.PI) : 0;
+    if (force || S.lastFwShown !== fw) {
+      S.lastFwShown = fw;
+      const sn = $('steerNum'); if (sn) sn.textContent = (fw > 0 ? '+' : '') + fw + '°';
+    }
+  }
+
   /* ───────────── 모드 ───────────── */
   function setMode(mode) {
     if (mode === S.mode) return;
@@ -126,13 +191,19 @@
     }
     if (mode === 'drive') {
       if (prev === 'auto') { S.trajPlaying = false; updatePlayBtn(); }
-      if (!S.firstDrive) { S.firstDrive = true; S.showHint = true; S.hintT = 9; }
+      S.showHint = true; S.firstDrive = true;
       $('finish').hidden = true;
       S.sim.reset();
+      resetDriveCtl();
+      driveHintShow();
     }
+    if (mode !== 'drive' && S.vehicle) { S.vehicle.setSignal(false, false, false, false); S.vehicle.setReverse(false); }
     if (mode === 'map') { ensureTraj(); }
     $('sudden').hidden = true;
     layoutPips(true);
+  }
+  function driveHintShow() {
+    const h = $('hint'); if (S.showHint && S.mode === 'drive') h.classList.add('show'); else h.classList.remove('show');
   }
   function updateModeButtons() {
     document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === S.mode));
@@ -280,16 +351,26 @@
       // 속도 · 기어
       const kmh = Math.round(Math.abs(pose.v) * 3.6);
       $('spdVal').textContent = String(kmh);
-      let gearR = false, gearN = false, gearD = true;
-      if (S.mode === 'drive' || S.mode === 'map') {
-        gearR = S.sim.gear === 'R'; gearN = S.sim.gear === 'N'; gearD = S.sim.gear === 'D';
-      } else { gearR = pose.v < -0.15; gearN = false; gearD = !gearR; }
-      document.querySelectorAll('#gears button').forEach(b => {
-        const g = b.dataset.g;
-        b.classList.toggle('on', (g === 'R' && gearR) || (g === 'N' && gearN) || (g === 'D' && gearD));
+      let curG = 'D';
+      if (S.mode === 'drive' || S.mode === 'map') curG = S.sim.gear;
+      else curG = pose.v < -0.15 ? 'R' : 'D';
+      if (S.lastGearSeen !== curG) {
+        S.lastGearSeen = curG;
+        document.querySelectorAll('#gears button, #dGears button[data-g]').forEach(b => b.classList.toggle('on', b.dataset.g === curG));
+      }
+      const gearD = curG === 'D';
+      const autoStep = kmh < 15 ? 1 : kmh < 30 ? 2 : 3;
+      const manual = S.course && S.course.spec.trans === 'manual';
+      const curStep = manual ? (S.stepSel || autoStep) : autoStep;
+      document.querySelectorAll('#gears .gnum').forEach(n => n.classList.toggle('on', gearD && +n.dataset.n === curStep));
+      document.querySelectorAll('#dGears .dstep').forEach(n => {
+        n.classList.toggle('on', gearD && +n.dataset.n === curStep);
+        n.classList.toggle('picked', S.stepSel === +n.dataset.n);
       });
-      const gn = kmh < 15 ? 1 : kmh < 30 ? 2 : 3;
-      document.querySelectorAll('#gears .gnum').forEach(n => n.classList.toggle('on', gearD && +n.dataset.n === gn));
+      // 등화 버튼 상태
+      $('btnBlinkL').classList.toggle('on', S.blink < 0);
+      $('btnBlinkR').classList.toggle('on', S.blink > 0);
+      $('btnHazard').classList.toggle('on', S.hazard);
 
       // 자동 시연 타임라인
       if (S.traj) {
@@ -303,9 +384,8 @@
       const su = S.sim.sudden;
       const showSud = S.mode === 'drive' && su && su.armed && !su.ok && !su.failed;
       $('sudden').hidden = !showSud;
-      // 힌트
-      if (S.showHint && S.mode === 'drive') { $('hint').classList.add('show'); S.hintT -= 0.1; if (S.hintT <= 0) { S.showHint = false; $('hint').classList.remove('show'); } }
-      else $('hint').classList.remove('show');
+      // 힌트 (첫 조작 전까지만 표시)
+      driveHintShow();
     }
     // 타임라인 진행은 매 프레임
     if (S.mode === 'auto' && S.traj) {
@@ -517,25 +597,41 @@
       S.rollDist += smp.v * dt;
       const braking = (S.prevV - smp.v) > 0.006 || (Math.abs(smp.v) < 0.02 && Math.abs(S.prevV) < 0.02 && S.trajPlaying && !S.traj.finishedHold);
       S.vehicle.setBrake(braking);
-      S.vehicle.setHazard(false, false);
+      S.vehicle.setSignal(false, false, false, false);
+      S.vehicle.setReverse(false);
       S.prevV = smp.v;
     } else if (S.mode === 'drive') {
       const k = S.keys;
-      const fwd = !!(k['KeyW'] || k['ArrowUp'] || S.touch.gas);
-      const rev = !!(k['KeyS'] || k['ArrowDown'] || S.touch.brk);
-      const left = !!(k['KeyA'] || k['ArrowLeft'] || S.touch.l);
-      const right = !!(k['KeyD'] || k['ArrowRight'] || S.touch.r);
+      const gas = !!(k['KeyW'] || k['ArrowUp']) || S.ped.gas.size > 0;
+      const brk = !!(k['KeyS'] || k['ArrowDown']) || S.ped.brake.size > 0;
+      const left = !!(k['KeyA'] || k['ArrowLeft']);
+      const right = !!(k['KeyD'] || k['ArrowRight']);
       const hand = !!(k['Space']);
-      const input = { fwd, rev, steer: (right ? 1 : 0) - (left ? 1 : 0), hand };
+      // 핸들 각도: 포인터 드래그 우선, 키보드는 ±450° 목표각까지 회전(놓으면 자동 복귀)
+      if (!S.wheelDragging) {
+        if (left && !right) { S.wheelDeg = moveToward(S.wheelDeg, -450, 760 * dt); S.wheelLatch = false; }
+        else if (right && !left) { S.wheelDeg = moveToward(S.wheelDeg, 450, 760 * dt); S.wheelLatch = false; }
+        else if (!S.wheelLatch) S.wheelDeg = moveToward(S.wheelDeg, 0, 680 * dt);
+      }
+      const steerIn = U.clamp(S.wheelDeg / 450, -1, 1);
+      // 수동 단수 최고속도 제한 (1단 18 · 2단 38 km/h)
+      const cap = (sim.spec.trans === 'manual' && S.stepSel > 0) ? [0, 18, 38, 999][S.stepSel] / 3.6 : 0;
+      const input = { fwd: gas, rev: brk, steer: steerIn, hand, cap };
       EX.stepManual(sim, dt, input);
       const st = sim.st;
       const y = sim.P.y(sim.sC);
       const pitch = Math.atan2(sim.P.y(Math.min(sim.P.L, sim.sC + 0.6)) - sim.P.y(Math.max(0, sim.sC - 0.6)), 1.2);
       pose = { x: st.x, z: st.z, h: st.h, steer: st.steer, v: st.v, y, pitch, stepIdx: sim.stepIdx };
       S.rollDist += st.v * dt;
-      S.vehicle.setBrake(rev && sim.gear !== 'R' || hand || (sim.gear === 'R' && fwd));
+      S.vehicle.setBrake(brk || hand || sim.gear === 'P');
       const su = sim.sudden;
-      S.vehicle.setHazard(!!(su && su.stopped && !su.ok), Math.floor(S.time * 2.2) % 2 === 0);
+      const hazardOn = S.hazard || !!(su && su.stopped && !su.ok);
+      const phase = Math.floor(S.time * 2.6) % 2 === 0;
+      S.vehicle.setSignal(S.blink < 0, S.blink > 0, hazardOn, phase);
+      S.vehicle.setReverse(sim.gear === 'R');
+      $('pedGas').classList.toggle('down', gas);
+      $('pedBrake').classList.toggle('down', brk || hand);
+      updateWheelUI(false);
       updateAudio(st.v, true);
       S.prevV = st.v;
     } else { // map
@@ -620,7 +716,7 @@
     function restart() {
       $('finish').hidden = true;
       if (S.mode === 'auto' || S.mode === 'map') { S.trajT = 0; S.trajPlaying = true; updatePlayBtn(); }
-      if (S.mode === 'drive') S.sim.reset();
+      if (S.mode === 'drive') { S.sim.reset(); resetDriveCtl(); if (!S.firstDrive) { S.firstDrive = true; S.showHint = true; } }
       clearTrail(); S.rollDist = 0; S.prevV = 0;
       if (S.mode === 'auto') S.trajPlaying = true;
     }
@@ -652,43 +748,112 @@
     $('zOut').addEventListener('click', () => { S.zoom = U.clamp(S.zoom * 1.16, 0.4, 2.4); });
     $('zReset').addEventListener('click', () => { S.zoom = 1; S.orbitAz = 2.38; S.orbitEl = 0.42; S.camMode = 'diag'; document.querySelectorAll('#views button').forEach(x => x.classList.toggle('on', x.dataset.cam === 'diag')); $('viewState').textContent = '시점: 사선'; });
 
-    // 핸들 중앙 · 기어
-    $('btnCenter').addEventListener('click', () => {
-      S.keys = {}; S.touch.l = S.touch.r = false;
-      if (S.sim) { S.sim.st.steer = 0; }
-    });
-    document.querySelectorAll('#gears button').forEach(b => b.addEventListener('click', () => {
-      if (!S.sim) return;
-      S.sim.gear = b.dataset.g; S.sim.stopSwitch = 0;
-      if (b.dataset.g === 'N') S.sim.st.v = 0;
+    // 핸들 중앙 · 기어 (하단 바 + 운전 조작계)
+    $('btnCenter').addEventListener('click', centerWheel);
+    $('wheelHub').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); ensureAudio(); driveInput(); centerWheel(); });
+    document.querySelectorAll('#gears button[data-g], #dGears button[data-g]').forEach(b => b.addEventListener('click', () => {
+      ensureAudio(); driveInput(); setGear(b.dataset.g);
+    }));
+    document.querySelectorAll('#dGears .dstep').forEach(b => b.addEventListener('click', () => {
+      ensureAudio(); driveInput(); setStep(+b.dataset.s);
     }));
 
+    // 등화 버튼 (깜빡이 · 비상등 · 클락션)
+    $('btnBlinkL').addEventListener('click', () => { ensureAudio(); driveInput(); toggleBlink(-1); });
+    $('btnBlinkR').addEventListener('click', () => { ensureAudio(); driveInput(); toggleBlink(1); });
+    $('btnHazard').addEventListener('click', () => { ensureAudio(); driveInput(); toggleHazard(); });
+    $('btnHorn').addEventListener('pointerdown', e => { e.preventDefault(); driveInput(); honk(); });
+
+    // 조작계 숨기기/보이기
+    $('tgCtl').addEventListener('click', () => {
+      S.showCtl = !S.showCtl;
+      $('tgCtl').classList.toggle('on', S.showCtl);
+      $('tgCtl').setAttribute('aria-pressed', String(S.showCtl));
+      $('tgCtl').textContent = S.showCtl ? '조작 숨기기' : '조작 보이기';
+      document.body.classList.toggle('ctl-hide', !S.showCtl);
+      layoutPips(true);
+    });
+
     // 키보드
+    const DRIVE_KEYS = ['KeyW', 'ArrowUp', 'KeyS', 'ArrowDown', 'KeyA', 'ArrowLeft', 'KeyD', 'ArrowRight', 'Space', 'KeyQ', 'KeyE', 'KeyH', 'KeyR', 'KeyF', 'KeyC', 'KeyP', 'KeyN'];
     W.addEventListener('keydown', e => {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
       if (e.repeat) return;
       ensureAudio();
       S.keys[e.code] = true;
-      if (e.code === 'KeyR') { S.sim.gear = S.sim.gear === 'R' ? 'D' : 'R'; }
-      if (e.code === 'KeyN') { S.sim.gear = 'N'; }
+      if (S.mode === 'drive') {
+        if (DRIVE_KEYS.includes(e.code)) driveInput();
+        if (e.code === 'KeyQ') toggleBlink(-1);
+        else if (e.code === 'KeyE') toggleBlink(1);
+        else if (e.code === 'KeyH') toggleHazard();
+        else if (e.code === 'KeyR') setGear('R');
+        else if (e.code === 'KeyF') setGear('D');
+        else if (e.code === 'KeyP') setGear('P');
+        else if (e.code === 'KeyN') setGear('N');
+        else if (e.code === 'KeyC') centerWheel();
+      }
     });
     W.addEventListener('keyup', e => { S.keys[e.code] = false; });
-    W.addEventListener('blur', () => { S.keys = {}; });
+    W.addEventListener('blur', () => { S.keys = {}; releaseAllPointers(); });
 
-    // 터치 버튼
-    const bindHold = (id, on, off) => {
-      const el = $(id);
-      const dn = e => { e.preventDefault(); ensureAudio(); on(); };
-      const up = e => { e.preventDefault(); off(); };
-      el.addEventListener('pointerdown', dn);
+    // ── 핸들 드래그 회전 (연속 ±450° · pointerId 독립 추적) ──
+    const wheelWrap = $('wheelWrap');
+    const wheelGeom = () => { const r = wheelWrap.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; };
+    wheelWrap.addEventListener('pointerdown', e => {
+      if (e.target.closest('#wheelHub')) return;
+      if (S.wheelPtr !== null) return;
+      e.preventDefault(); ensureAudio(); driveInput();
+      const c = wheelGeom();
+      S.wheelPtr = e.pointerId; S.wheelDragging = true; S.wheelLatch = true;
+      S.wheelAng = Math.atan2(e.clientY - c.cy, e.clientX - c.cx);
+      try { wheelWrap.setPointerCapture(e.pointerId); } catch (_) { }
+      wheelWrap.classList.add('drag');
+    });
+    wheelWrap.addEventListener('pointermove', e => {
+      if (e.pointerId !== S.wheelPtr) return;
+      e.preventDefault();
+      const c = wheelGeom();
+      const ang = Math.atan2(e.clientY - c.cy, e.clientX - c.cx);
+      let d = ang - S.wheelAng;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      S.wheelAng = ang;
+      S.wheelDeg = U.clamp(S.wheelDeg + d * 180 / Math.PI * 1.25, -450, 450);
+      updateWheelUI(false);
+    });
+    const endWheel = e => {
+      if (e.pointerId !== S.wheelPtr) return;
+      S.wheelPtr = null; S.wheelDragging = false; wheelWrap.classList.remove('drag');
+    };
+    wheelWrap.addEventListener('pointerup', endWheel);
+    wheelWrap.addEventListener('pointercancel', endWheel);
+    wheelWrap.addEventListener('lostpointercapture', endWheel);
+
+    // ── 엑셀 · 브레이크 페달 (멀티터치: pointerId 별 Set 추적) ──
+    const bindPedal = (el, set) => {
+      el.addEventListener('pointerdown', e => {
+        e.preventDefault(); ensureAudio(); driveInput();
+        try { el.setPointerCapture(e.pointerId); } catch (_) { }
+        set.add(e.pointerId); el.classList.add('down');
+      });
+      const up = e => { if (set.delete(e.pointerId) && !set.size) el.classList.remove('down'); };
       el.addEventListener('pointerup', up);
       el.addEventListener('pointercancel', up);
-      el.addEventListener('pointerleave', up);
+      el.addEventListener('lostpointercapture', up);
     };
-    bindHold('tLeft', () => S.touch.l = true, () => S.touch.l = false);
-    bindHold('tRight', () => S.touch.r = true, () => S.touch.r = false);
-    bindHold('tGas', () => S.touch.gas = true, () => S.touch.gas = false);
-    bindHold('tBrake', () => S.touch.brk = true, () => S.touch.brk = false);
+    bindPedal($('pedGas'), S.ped.gas);
+    bindPedal($('pedBrake'), S.ped.brake);
+    function cleanupPointer(id) {
+      if (S.ped.gas.delete(id) && !S.ped.gas.size) $('pedGas').classList.remove('down');
+      if (S.ped.brake.delete(id) && !S.ped.brake.size) $('pedBrake').classList.remove('down');
+      if (S.wheelPtr === id) { S.wheelPtr = null; S.wheelDragging = false; wheelWrap.classList.remove('drag'); }
+    }
+    function releaseAllPointers() {
+      S.ped.gas.clear(); S.ped.brake.clear();
+      $('pedGas').classList.remove('down'); $('pedBrake').classList.remove('down');
+      S.wheelPtr = null; S.wheelDragging = false; wheelWrap.classList.remove('drag');
+      S.dragging = false;
+    }
 
     // 캔버스 드래그 (입체 회전 · 지도 회전)
     canvas.addEventListener('pointerdown', e => {
@@ -704,12 +869,13 @@
       S.orbitAz -= dx * 0.006;
       S.orbitEl = U.clamp(S.orbitEl + dy * 0.004, 0.08, 1.28);
     });
-    W.addEventListener('pointerup', () => { S.dragging = false; });
+    W.addEventListener('pointerup', e => { S.dragging = false; cleanupPointer(e.pointerId); });
+    W.addEventListener('pointercancel', e => { cleanupPointer(e.pointerId); });
 
     // 종료 모달
-    $('finRetry').addEventListener('click', () => { $('finish').hidden = true; if (S.mode !== 'drive') setMode('drive'); S.sim.reset(); });
+    $('finRetry').addEventListener('click', () => { $('finish').hidden = true; if (S.mode !== 'drive') setMode('drive'); S.sim.reset(); resetDriveCtl(); });
     $('finAuto').addEventListener('click', () => { $('finish').hidden = true; if (S.mode !== 'auto') { S.mode = ''; setMode('auto'); } else { S.trajT = 0; S.trajPlaying = true; } });
-    $('finClose').addEventListener('click', () => { $('finish').hidden = true; S.sim.reset(); });
+    $('finClose').addEventListener('click', () => { $('finish').hidden = true; S.sim.reset(); resetDriveCtl(); });
 
     // 리사이즈
     W.addEventListener('resize', () => {
@@ -731,15 +897,17 @@
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.shadowMap.autoUpdate = false;
     camera = new THREE.PerspectiveCamera(50, W.innerWidth / W.innerHeight, 0.06, 900);
+    wheelRotEl = $('wheelRot');
     setupPips();
     initTrail();
     bindEvents();
 
-    // URL 파라미터 (?lic=large&mode=drive|auto|map&cam=diag)
+    // URL 파라미터 (?lic=large&mode=drive|auto|map&cam=diag) — 기본 진입 모드는 운전 시험(drive)
     const q = new URLSearchParams(W.location.search);
     let lic = q.get('lic'); if (!EX.COURSES[lic]) lic = 'large';
     const mode = q.get('mode');
-    document.body.classList.add('mode-' + (mode || 'auto'));
+    S.mode = 'drive';
+    document.body.classList.add('mode-' + (mode || 'drive'));
     if (mode === 'drive' || mode === 'auto' || mode === 'map') S.mode = mode;
     if (q.get('mirror') === '0') { S.showMirror = false; document.body.classList.add('hide-mirror'); $('tgMirror').classList.remove('on'); $('tgMirror').textContent = '거울 보이기'; }
     if (q.get('guide') === '0') { S.showGuide = false; $('tgGuide').classList.remove('on'); }
@@ -756,7 +924,7 @@
   }
 
   EX.app = {
-    setMode, loadLicense, ensureTraj,
+    setMode, loadLicense, ensureTraj, setGear, centerWheel, resetDriveCtl,
     seek(t) { ensureTraj(); S.trajT = U.clamp(t, 0, S.traj.duration); S.lastStepShown = -1; S.lastHud = 0; },
     setCam(c) { S.camMode = c; document.querySelectorAll('#views button').forEach(x => x.classList.toggle('on', x.dataset.cam === S.camMode)); },
     restartAuto() { S.trajT = 0; S.trajPlaying = true; updatePlayBtn(); },

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <title>3D 운전면허 기능시험 — 1종 대형 버스 · 6종목 풀버전</title>
-<meta name="description" content="GitHub Pages에서 바로 달리는 리얼 3D WebGL 운전면허 기능시험 시뮬레이터. 1종 대형(버스)·1종 보통·2종 보통 오토·특수 구난차·2종 소형·1종 대형견인 6종목 코스, 5면 바퀴 거울, 공식 단계 가이드, 자동 시연·재생 배속.">
+<meta name="description" content="GitHub Pages에서 바로 달리는 리얼 3D WebGL 운전면허 기능시험 시뮬레이터. 1종 대형(버스)·1종 보통·2종 보통 오토·특수 구난차·2종 소형·1종 대형견인 6종목 코스, 직접 운전(회전 핸들·엑셀/브레이크 멀티터치·P/R/N/D 기어·깜빡이·비상등·클락션·키보드), 5면 바퀴 거울, 공식 단계 가이드, 자동 시연·재생 배속.">
 <meta name="theme-color" content="#0e1a2c">
 <link rel="canonical" href="https://555555788888.github.io/driving-exam-3d/">
 <meta property="og:type" content="website">
@@ -20,7 +20,7 @@
 <meta name="twitter:description" content="리얼 3D WebGL 기능시험 시뮬레이터. 6종목 코스 · 5면 바퀴 거울 · 자동 시연 · 실제 바퀴 접지면 채점.">
 <meta name="twitter:image" content="https://555555788888.github.io/driving-exam-3d/og-image.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230e1a2c'/%3E%3Crect x='8' y='22' width='48' height='24' rx='6' fill='%23f2c21b'/%3E%3Crect x='8' y='22' width='48' height='10' rx='5' fill='%231e6b3a'/%3E%3Ccircle cx='20' cy='47' r='7' fill='%23fff'/%3E%3Ccircle cx='44' cy='47' r='7' fill='%23fff'/%3E%3Ccircle cx='20' cy='47' r='3' fill='%23111'/%3E%3Ccircle cx='44' cy='47' r='3' fill='%23111'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/style.css?v=11">
 </head>
 <body>
 <div id="app">
@@ -31,8 +31,8 @@
     <div class="brand"><span class="logo"></span><b id="brandTitle">1종 대형 기능시험 3D</b></div>
     <nav class="modes" id="modes" aria-label="모드">
       <button data-mode="map" title="코스 전체 입체 지도">입체 지도</button>
-      <button data-mode="drive" title="직접 운전 연습">운전 시험</button>
-      <button data-mode="auto" class="on" title="완벽 주행 자동 시연">자동 시연</button>
+      <button data-mode="drive" class="on" title="직접 운전 연습">운전 시험</button>
+      <button data-mode="auto" title="완벽 주행 자동 시연">자동 시연</button>
     </nav>
     <div class="tools">
       <select id="licSel" aria-label="차종 선택"></select>
@@ -41,6 +41,7 @@
       <button id="tgMirror" class="tg on" aria-pressed="true">거울 숨기기</button>
       <button id="tgBanner" class="tg on" aria-pressed="true">안내 숨기기</button>
       <button id="tgSound" class="tg on" aria-pressed="true">소리 끄기</button>
+      <button id="tgCtl" class="tg on" aria-pressed="true" title="운전 조작계 숨기기/보이기">조작 숨기기</button>
       <button id="btnRestart" class="act">다시 시작</button>
     </div>
   </header>
@@ -91,18 +92,73 @@
   <!-- 토스트 -->
   <div id="toasts"></div>
 
-  <!-- 운전 팁 -->
-  <div id="hint">W·↑ 가속 &nbsp;·&nbsp; S·↓ 브레이크·후진 &nbsp;·&nbsp; A·D 핸들 &nbsp;·&nbsp; Space 정지 &nbsp;·&nbsp; 드래그로 시점 회전</div>
+  <!-- 조작 힌트 배지 (운전 시험 모드 · 첫 조작 전까지만) -->
+  <div id="hint" aria-live="polite">
+    <span class="hk"><kbd>↑</kbd><kbd>W</kbd> 가속<span class="sep">·</span><kbd>↓</kbd><kbd>S</kbd> 브레이크<span class="sep">·</span><kbd>←</kbd><kbd>A</kbd> <kbd>→</kbd><kbd>D</kbd> 조향<span class="sep">·</span><kbd>Space</kbd> 정지<span class="sep">·</span><kbd>Q</kbd>/<kbd>E</kbd> 깜빡이<span class="sep">·</span><kbd>H</kbd> 비상등<span class="sep">·</span><kbd>R</kbd> 후진<span class="sep">·</span><kbd>F</kbd> 전진<span class="sep">·</span><kbd>C</kbd> 중앙</span>
+    <span class="ht">핸들을 돌리고<br class="br-m">가속·브레이크를 밟으세요</span>
+  </div>
 
-  <!-- 모바일 터치 조작 -->
-  <div id="touch">
-    <div class="tsteer">
-      <button id="tLeft" aria-label="왼쪽 핸들">◀</button>
-      <button id="tRight" aria-label="오른쪽 핸들">▶</button>
+  <!-- 운전 조작계 (운전 시험 모드 · 멀티터치) -->
+  <div id="driveCtl" aria-label="운전 조작계">
+    <div id="wheelWrap" role="slider" aria-label="핸들 (드래그 회전, 중앙을 누르면 복귀)" aria-valuemin="-450" aria-valuemax="450" aria-valuenow="0">
+      <svg id="wheelSvg" viewBox="-100 -100 200 200" aria-hidden="true">
+        <defs>
+          <radialGradient id="wgRim" cx="35%" cy="28%" r="85%">
+            <stop offset="0%" stop-color="#6b7888"/>
+            <stop offset="42%" stop-color="#2b333e"/>
+            <stop offset="100%" stop-color="#0e131a"/>
+          </radialGradient>
+          <linearGradient id="wgSpoke" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#9aa7b6"/>
+            <stop offset="55%" stop-color="#4a5563"/>
+            <stop offset="100%" stop-color="#232b35"/>
+          </linearGradient>
+          <radialGradient id="wgHub" cx="38%" cy="30%" r="80%">
+            <stop offset="0%" stop-color="#3d4856"/>
+            <stop offset="100%" stop-color="#10161e"/>
+          </radialGradient>
+        </defs>
+        <g id="wheelRot">
+          <circle r="86" fill="none" stroke="rgba(0,0,0,.45)" stroke-width="24"/>
+          <circle r="85" fill="none" stroke="url(#wgRim)" stroke-width="17"/>
+          <circle r="92.5" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="1.2"/>
+          <circle r="77.5" fill="none" stroke="rgba(0,0,0,.45)" stroke-width="1.6"/>
+          <path d="M -30 6 L -78 12 L -78 30 L -30 24 Z" fill="url(#wgSpoke)" stroke="#0d1218" stroke-width="1.5"/>
+          <path d="M 30 6 L 78 12 L 78 30 L 30 24 Z" fill="url(#wgSpoke)" stroke="#0d1218" stroke-width="1.5"/>
+          <path d="M -9 26 L 9 26 L 12 80 L -12 80 Z" fill="url(#wgSpoke)" stroke="#0d1218" stroke-width="1.5"/>
+          <rect x="-7" y="-93" width="14" height="12" rx="4" fill="#f2c21b" stroke="#8a6d00" stroke-width="1"/>
+          <circle r="32" fill="url(#wgHub)" stroke="#0a0e14" stroke-width="2"/>
+        </g>
+      </svg>
+      <button id="wheelHub" title="핸들 중앙으로 (C)" aria-label="핸들 중앙 복귀">
+        <b id="steerNum">0°</b>
+        <small>앞바퀴</small>
+        <em id="wheelDegNum">핸들 0°</em>
+      </button>
     </div>
-    <div class="tpedal">
-      <button id="tBrake" aria-label="브레이크·후진">브레이크</button>
-      <button id="tGas" aria-label="가속">가속</button>
+
+    <div id="driveDock">
+      <div class="dgears" id="dGears" role="group" aria-label="기어">
+        <button data-g="P" title="주차 (P)">P</button>
+        <button data-g="R" title="후진 (R)">R</button>
+        <button data-g="N" title="중립 (N)">N</button>
+        <button data-g="D" class="on" title="전진 (F)">D</button>
+        <span class="dsep"></span>
+        <button class="dstep" data-s="1" title="1단">1</button>
+        <button class="dstep" data-s="2" title="2단">2</button>
+        <button class="dstep" data-s="3" title="3단">3</button>
+      </div>
+      <div class="dlights" role="group" aria-label="등화">
+        <button id="btnBlinkL" title="좌측 깜빡이 (Q)" aria-label="좌측 방향지시등">◀</button>
+        <button id="btnBlinkR" title="우측 깜빡이 (E)" aria-label="우측 방향지시등">▶</button>
+        <button id="btnHazard" title="비상등 (H)" aria-label="비상등">▲</button>
+        <button id="btnHorn" title="클락션" aria-label="클락션">🔊</button>
+      </div>
+    </div>
+
+    <div id="pedals">
+      <button id="pedBrake" class="pedal brake" title="브레이크 (↓/S · Space)"><span>브레이크</span></button>
+      <button id="pedGas" class="pedal gas" title="가속 (↑/W)"><span>가속</span></button>
     </div>
   </div>
 
@@ -122,6 +178,7 @@
     <div id="bar">
       <div class="speedo"><b id="spdVal">0</b><small>km/h</small></div>
       <div class="gears" id="gears" aria-label="기어">
+        <button data-g="P" title="주차">P</button>
         <button data-g="R" title="후진">R</button>
         <button data-g="N" title="중립">N</button>
         <button data-g="D" class="on" title="전진">D</button>
@@ -166,12 +223,12 @@
 </div>
 
 <script src="vendor/three.min.js"></script>
-<script src="js/util.js"></script>
-<script src="js/textures.js"></script>
-<script src="js/courses.js"></script>
-<script src="js/vehicles.js"></script>
-<script src="js/world.js"></script>
-<script src="js/sim.js"></script>
-<script src="js/app.js"></script>
+<script src="js/util.js?v=11"></script>
+<script src="js/textures.js?v=11"></script>
+<script src="js/courses.js?v=11"></script>
+<script src="js/vehicles.js?v=11"></script>
+<script src="js/world.js?v=11"></script>
+<script src="js/sim.js?v=11"></script>
+<script src="js/app.js?v=11"></script>
 </body>
 </html>

@@ -88,6 +88,35 @@
     V.setHazard = (on, blink) => {
       for (const m of V.hazardMats) m.emissiveIntensity = on ? (blink ? 2.6 : 0.2) : 0.25;
     };
+    // 좌·우 방향지시등 재질 분리 (차체 로컬 z<0 이 왼쪽, z>0 이 오른쪽)
+    const indL = new Set(), indR = new Set();
+    V.root.traverse(o => {
+      if (!o.isMesh || !o.material || !V.hazardMats.includes(o.material)) return;
+      if (o.position.z < -0.05) indL.add(o.material);
+      else if (o.position.z > 0.05) indR.add(o.material);
+      else { indL.add(o.material); indR.add(o.material); }
+    });
+    V.indL = Array.from(indL); V.indR = Array.from(indR);
+    V.setSignal = (left, right, hazard, phase) => {
+      for (const m of V.hazardMats) m.emissiveIntensity = 0.22;
+      if (hazard) { for (const m of V.hazardMats) m.emissiveIntensity = phase ? 2.6 : 0.22; return; }
+      if (left) for (const m of V.indL) m.emissiveIntensity = phase ? 2.6 : 0.22;
+      if (right) for (const m of V.indR) m.emissiveIntensity = phase ? 2.6 : 0.22;
+    };
+    // 후진등 (후면 범퍼 바깥쪽 흰색 램프 — R 기어에서 점등)
+    V.revMats = [];
+    try {
+      V.root.updateMatrixWorld(true);
+      const bb = new THREE.Box3().setFromObject(V.root);
+      const rx = bb.min.x - 0.025, ry = Math.min(1.15, Math.max(0.5, V.spec.wr + 0.45));
+      const zs = V.spec.track === 0 ? [0] : [-(V.spec.W / 2 - 0.42), (V.spec.W / 2 - 0.42)];
+      for (const z of zs) {
+        const rm = new THREE.MeshStandardMaterial({ color: 0xf6f8fa, roughness: 0.3, metalness: 0.1, emissive: 0xffffff, emissiveIntensity: 0.04 });
+        V.revMats.push(rm);
+        box(V.root, 0.06, 0.13, V.spec.track === 0 ? 0.16 : 0.24, rm, rx, ry, z);
+      }
+    } catch (e) { }
+    V.setReverse = on => { for (const m of V.revMats) m.emissiveIntensity = on ? 2.2 : 0.04; };
     V.setSteer = a => {
       for (const w of V.steerWheels) w.pivot.rotation.y = -a;
       if (V.headPivot) V.headPivot.rotation.y = -a * 0.8;

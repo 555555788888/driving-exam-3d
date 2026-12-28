@@ -103,10 +103,17 @@ select{font-family:inherit;outline:none}
 .tt.ok{background:rgba(24,122,66,.95)}
 .tt.bad{background:rgba(160,30,30,.95)}
 @keyframes tt{0%{opacity:0;transform:translateY(8px)}8%{opacity:1;transform:none}82%{opacity:1}100%{opacity:0;transform:translateY(-6px)}}
-#hint{position:absolute;bottom:100px;left:50%;transform:translateX(-50%);z-index:14;background:rgba(9,19,34,.74);
-  color:#d7e7f7;font-size:11.5px;font-weight:700;padding:5px 14px;border-radius:20px;pointer-events:none;white-space:nowrap;
-  transition:opacity .6s;opacity:0}
+#hint{position:absolute;top:136px;left:50%;transform:translateX(-50%);z-index:14;background:rgba(9,19,34,.86);
+  color:#d7e7f7;font-size:11.5px;font-weight:700;padding:6px 14px;border-radius:20px;pointer-events:none;white-space:nowrap;
+  transition:opacity .55s;opacity:0;display:flex;align-items:center;justify-content:center;max-width:96vw;
+  box-shadow:0 3px 12px rgba(0,0,0,.35);border:1px solid rgba(120,170,230,.22)}
+#hint .hk{display:inline;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:92vw}
+#hint .ht{display:none;text-align:center;line-height:1.4}
+#hint kbd{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.26);border-radius:4px;
+  padding:0 4px;font:800 10px/15px inherit;font-family:inherit;color:#fff;vertical-align:1px}
+#hint .sep{opacity:.4;margin:0 3px}
 body.mode-drive #hint.show{opacity:1}
+@media (hover:none),(pointer:coarse){ #hint .hk{display:none} #hint .ht{display:inline} }
 
 /* ───── 하단 바 ───── */
 #bottom{position:absolute;left:0;right:0;bottom:0;z-index:28;color:#e8f0f8;
@@ -139,18 +146,64 @@ body.mode-drive #hint.show{opacity:1}
 .zoom button{padding:4px 7px;border-radius:7px;background:#1a3050;color:#c7daee;font-size:12px;font-weight:900;border:1px solid rgba(120,170,230,.16);white-space:nowrap}
 .viewState{margin-left:auto;font-size:11px;color:#8fa8c2;font-weight:700;white-space:nowrap;flex:none}
 
-/* ───── 모바일 터치 조작 ───── */
-#touch{display:none;position:absolute;left:0;right:0;bottom:104px;z-index:26;justify-content:space-between;align-items:flex-end;padding:0 14px;pointer-events:none}
-#touch button{pointer-events:auto;width:64px;height:64px;border-radius:50%;background:rgba(16,34,60,.72);color:#eaf3fc;
-  font-size:20px;font-weight:900;border:2px solid rgba(150,200,255,.45);box-shadow:0 4px 14px rgba(0,0,0,.4);touch-action:none}
-#touch button:active{background:rgba(47,127,230,.85)}
-#touch .tsteer{display:flex;gap:10px}
-#touch .tpedal{display:flex;gap:10px;align-items:flex-end}
-#touch .tpedal button{width:70px;height:70px;font-size:12.5px}
-#tGas{background:rgba(26,112,60,.8)!important;border-color:#7fe0a0!important}
-#tBrake{background:rgba(140,30,30,.8)!important;border-color:#ff9c94!important}
-body.mode-drive #touch{display:flex}
-@media (hover:hover) and (pointer:fine){ body.mode-drive #touch{display:none} }
+/* ───── 운전 조작계 (운전 시험 모드 · 핸들/페달/기어/등화) ───── */
+:root{--barH:55px}
+#driveCtl{display:none;position:absolute;inset:0;z-index:26;pointer-events:none}
+body.mode-drive #driveCtl{display:block}
+body.ctl-hide #driveCtl{display:none}
+#driveCtl>*,#driveCtl button{pointer-events:auto}
+#driveCtl button{touch-action:none;-webkit-user-select:none;user-select:none}
+
+/* 좌하단: 연속 회전 핸들 (±450°) */
+#wheelWrap{position:absolute;left:12px;bottom:calc(var(--barH) + 6px);width:152px;height:152px;border-radius:50%;
+  background:radial-gradient(circle at 50% 45%,rgba(16,30,52,.5),rgba(8,16,30,.3));
+  box-shadow:0 6px 20px rgba(0,0,0,.42),inset 0 0 0 2px rgba(150,200,255,.16);backdrop-filter:blur(2px);touch-action:none;cursor:grab}
+#wheelWrap.drag{cursor:grabbing}
+#wheelSvg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;filter:drop-shadow(0 4px 6px rgba(0,0,0,.45))}
+#wheelHub{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:44%;height:44%;border-radius:50%;
+  background:radial-gradient(circle at 38% 30%,#2c3a4e,#0c141f 72%);border:1.5px solid rgba(160,200,255,.32);
+  color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.05;
+  box-shadow:0 2px 8px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.14);padding:0}
+#wheelHub:active{transform:translate(-50%,-50%) scale(.95)}
+#steerNum{font-size:15px;font-weight:900;font-variant-numeric:tabular-nums;letter-spacing:-.4px;color:#fff}
+#wheelHub small{font-size:7.5px;font-weight:800;color:#9fc0e0;letter-spacing:.2px}
+#wheelHub em{font-style:normal;font-size:7px;font-weight:700;color:#7f9ab8;margin-top:1px}
+
+/* 기어 · 등화 도크 */
+#driveDock{position:absolute;left:50%;bottom:calc(var(--barH) + 10px);transform:translateX(-50%);display:flex;align-items:center;gap:10px}
+.dgears,.dlights{display:flex;align-items:center;gap:5px;padding:6px 9px;border-radius:15px;
+  background:rgba(10,22,40,.8);border:1px solid rgba(120,170,230,.28);box-shadow:0 5px 16px rgba(0,0,0,.4);backdrop-filter:blur(4px)}
+.dgears button{width:40px;height:42px;border-radius:9px;background:#1b3558;color:#a9c2db;font-size:17px;font-weight:900;
+  border:1px solid rgba(120,170,230,.25);transition:background .12s,transform .08s}
+.dgears button:active,.dlights button:active{transform:scale(.94)}
+.dgears button.on{background:#2f9e5a;color:#fff;border-color:#6fe0a0;box-shadow:0 0 10px rgba(80,220,140,.45)}
+.dgears button[data-g="R"].on{background:#c9642a;border-color:#ffb27d;box-shadow:0 0 10px rgba(255,160,90,.4)}
+.dgears button[data-g="P"].on{background:#a53a3a;border-color:#ff9c94;box-shadow:0 0 10px rgba(255,120,110,.35)}
+.dgears button[data-g="N"].on{background:#5b6b7e;border-color:#b9cfe4;box-shadow:none}
+.dgears .dsep{width:1px;height:26px;background:rgba(140,180,230,.3);margin:0 2px}
+.dgears .dstep{width:32px;height:42px;font-size:13px;background:#1a3152;color:#8fa8c2}
+.dgears .dstep.on{background:#2f7fe6;color:#fff;border-color:#66a6ff;box-shadow:none}
+.dgears .dstep.picked{box-shadow:0 0 0 2px #f2c21b}
+.dgears.no-steps .dsep,.dgears.no-steps .dstep{display:none}
+.dlights button{width:44px;height:42px;border-radius:10px;background:#1a3152;color:#b9cfe4;font-size:17px;font-weight:900;
+  border:1px solid rgba(120,170,230,.22);display:flex;align-items:center;justify-content:center}
+#btnBlinkL,#btnBlinkR{color:#ffb24d}
+#btnHazard{color:#ff8a3c}
+#btnHorn{font-size:16px}
+.dlights button.on{background:#e0861a;color:#fff;border-color:#ffc27a;animation:blinkBtn 1s steps(1,end) infinite}
+@keyframes blinkBtn{0%,49%{opacity:1}50%,100%{opacity:.42}}
+#btnHorn:active{background:#2f7fe6;color:#fff}
+
+/* 우하단: 엑셀 · 브레이크 페달 */
+#pedals{position:absolute;right:12px;bottom:calc(var(--barH) + 6px);display:flex;align-items:flex-end;gap:8px}
+.pedal{position:relative;border-radius:18px;color:#fff;font-weight:900;display:flex;align-items:center;justify-content:center;
+  border:2px solid;box-shadow:0 7px 18px rgba(0,0,0,.42),inset 0 2px 0 rgba(255,255,255,.18);touch-action:none;
+  transition:transform .06s,filter .08s;letter-spacing:-.3px;padding:0}
+.pedal span{writing-mode:vertical-rl;text-orientation:upright;letter-spacing:2px;font-size:15px;text-shadow:0 1px 3px rgba(0,0,0,.45)}
+.pedal.gas{width:100px;height:160px;background:linear-gradient(180deg,#27a35d,#12612f);border-color:#7fe0a0}
+.pedal.brake{width:88px;height:132px;background:linear-gradient(180deg,#d94b3d,#8e1f17);border-color:#ff9c94}
+.pedal.down{filter:brightness(1.3);transform:translateY(3px) scale(.985);box-shadow:0 2px 8px rgba(0,0,0,.4),0 0 18px rgba(120,255,170,.35)}
+.pedal.brake.down{box-shadow:0 2px 8px rgba(0,0,0,.4),0 0 18px rgba(255,120,110,.4)}
 
 /* ───── 종료 모달 ───── */
 #finish{position:absolute;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;background:rgba(5,11,22,.6)}
@@ -175,7 +228,7 @@ body.mode-drive #touch{display:flex}
 @keyframes spin{to{transform:rotate(360deg)}}
 
 /* ───── 모드별 표시 ───── */
-body.mode-map .pip-col,body.mode-map #scoreCard,body.mode-map #banner,body.mode-map #bottom,body.mode-map #hint,body.mode-map #touch{display:none!important}
+body.mode-map .pip-col,body.mode-map #scoreCard,body.mode-map #banner,body.mode-map #bottom,body.mode-map #hint,body.mode-map #driveCtl{display:none!important}
 body.mode-map #mapCard{display:block}
 body.mode-map #toasts{top:44%}
 body.hide-banner #banner{display:none!important}
@@ -215,7 +268,7 @@ body.mode-drive #tlbar{display:none}
   #dqBadge{font-size:8.5px;margin-top:3px;padding:2px}
   #toasts{top:292px}
   .tt{font-size:10.5px;padding:5px 10px}
-  #hint{display:none!important}
+  #hint{top:159px;font-size:10px;padding:5px 12px}
   #bottom{font-size:10px}
   #tlbar{height:32px;gap:5px;padding:0 6px}
   #tlPlay{padding:3px 6px;font-size:10px}
@@ -235,9 +288,25 @@ body.mode-drive #tlbar{display:none}
   .zoom{margin-left:auto}
   .zoom button{padding:3px 6px;font-size:11px}
   .viewState{display:none}
-  #touch{bottom:116px;padding:0 10px}
-  #touch button{width:56px;height:56px;font-size:18px}
-  #touch .tpedal button{width:60px;height:60px;font-size:11px}
+  /* 운전 조작계 — 세로: 핸들 좌하단 · 페달 우하단 · 등화 2×2 가운데 · 기어 그 위 */
+  :root{--barH:60px}
+  #wheelWrap{left:6px;bottom:calc(var(--barH) + 6px);width:144px;height:144px}
+  #steerNum{font-size:14px}
+  #wheelHub small{font-size:7px}
+  #wheelHub em{font-size:6.5px}
+  #pedals{right:10px;bottom:calc(var(--barH) + 6px);gap:8px}
+  .pedal{border-radius:15px}
+  .pedal.gas{width:74px;height:136px}
+  .pedal.brake{width:58px;height:104px}
+  .pedal span{font-size:12.5px;letter-spacing:1px}
+  #driveDock{display:contents}
+  #dGears{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(var(--barH) + 6px + 144px + 6px);gap:3px;padding:4px 6px;border-radius:12px}
+  .dgears button{width:34px;height:34px;font-size:14px;border-radius:8px}
+  .dgears .dstep{width:27px;height:34px;font-size:11.5px}
+  .dgears .dsep{height:22px;margin:0 1px}
+  .dlights{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(var(--barH) + 36px);display:grid;grid-template-columns:repeat(2,40px);gap:4px;padding:0;background:none;border:none;box-shadow:none;backdrop-filter:none}
+  .dlights button{width:40px;height:40px;border-radius:50%;font-size:15px;background:rgba(16,34,60,.84);border:1.5px solid rgba(150,200,255,.42);box-shadow:0 3px 10px rgba(0,0,0,.4)}
+  .dlights button.on{border-color:#ffc27a;background:#e0861a}
   #mapCard{left:6px;right:6px;width:auto;top:84px;max-height:calc(100% - 100px)}
   .fin-card{padding:14px 14px 12px}
   .fin-score b{font-size:48px}
@@ -245,16 +314,16 @@ body.mode-drive #tlbar{display:none}
 
 /* ───── 낮은 가로 화면 (844×390) ───── */
 @media (orientation:landscape) and (max-height:480px) and (max-width:1000px){
-  #top{height:38px;padding:0 6px;gap:4px}
-  .brand b{font-size:12px}
-  .brand .logo{width:16px;height:16px}
-  .modes button{padding:3px 6px;font-size:10px}
-  .tg{padding:3px 5px;font-size:9.5px}
-  .act{padding:3px 6px;font-size:10px}
-  #licSel{font-size:9.5px;max-width:126px;padding:2px 3px}
-  #top{gap:3px}
+  #top{height:38px;padding:0 5px;gap:3px}
+  .brand{gap:4px}
+  .brand b{font-size:11px}
+  .brand .logo{width:14px;height:14px}
+  .modes{gap:3px}
+  .modes button{padding:3px 5px;font-size:9.5px}
+  .tg{padding:3px 4px;font-size:9px}
+  .act{padding:3px 5px;font-size:9px}
+  #licSel{font-size:9px;max-width:112px;padding:2px 3px}
   .tools{gap:3px}
-  .brand b{font-size:11.5px}
   #banner{top:42px;left:132px;right:132px;padding:4px 8px;border-radius:9px}
   #bTitle{font-size:11.5px}
   #bTimer{font-size:9.5px}
@@ -289,10 +358,35 @@ body.mode-drive #tlbar{display:none}
   .views .vl{font-size:9px}
   .zoom button{padding:3px 5px;font-size:10px}
   .viewState{display:none}
-  #hint{display:none!important}
-  #touch{bottom:74px;padding:0 10px}
-  #touch button{width:48px;height:48px;font-size:16px}
-  #touch .tpedal button{width:52px;height:52px;font-size:10px}
+  /* 운전 조작계 — 가로: 핸들 좌하단 · 페달 우하단 · 기어/등화 하단 중앙 · 점수판은 상단 중앙 슬림 바 */
+  :root{--barH:41px}
+  #wheelWrap{left:6px;bottom:calc(var(--barH) + 5px);width:120px;height:120px}
+  #steerNum{font-size:12.5px}
+  #wheelHub small{font-size:7px}
+  #wheelHub em{font-size:6px}
+  #pedals{right:6px;bottom:calc(var(--barH) + 5px);gap:6px}
+  .pedal{border-radius:13px}
+  .pedal.gas{width:72px;height:100px}
+  .pedal.brake{width:56px;height:82px}
+  .pedal span{font-size:11px;letter-spacing:.5px}
+  #driveDock{gap:6px;bottom:calc(var(--barH) + 6px)}
+  .dgears,.dlights{gap:3px;padding:3px 5px;border-radius:11px}
+  .dgears button{width:30px;height:30px;font-size:13px;border-radius:7px}
+  .dgears .dstep{width:24px;height:30px;font-size:10.5px}
+  .dgears .dsep{height:20px}
+  .dlights button{width:34px;height:30px;font-size:13px;border-radius:8px}
+  body.mode-drive #scoreCard{left:50%;top:98px;transform:translateX(-50%);width:auto;max-width:440px;display:flex;align-items:center;gap:8px;padding:3px 10px;border-radius:10px;white-space:nowrap}
+  body.mode-drive #scoreCard .score b{font-size:20px}
+  body.mode-drive #scoreCard .score span{font-size:10px}
+  body.mode-drive #scoreCard .time{font-size:14px;margin:0}
+  body.mode-drive #scoreCard .limit{font-size:8px;margin:0}
+  body.mode-drive #scoreCard .badges{display:flex;gap:2px}
+  body.mode-drive #scoreCard .badge{font-size:7px;padding:1px 3px;min-height:13px;border-radius:4px;gap:2px}
+  body.mode-drive #scoreCard #dqBadge{margin:0;font-size:8px;padding:1px 4px}
+  #hint{top:132px;font-size:9.5px;padding:4px 10px}
+  #hint .hk{display:none}
+  #hint .ht{display:inline}
+  #hint .ht br{display:none}
   #mapCard{top:44px;width:250px;max-height:calc(100% - 56px);padding:8px 10px}
   #mapList{font-size:10px;line-height:1.5}
 }
