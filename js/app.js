@@ -8,6 +8,7 @@
     licId: 'large', course: null, world: null, vehicle: null, towObj: null,
     sim: null, traj: null, trajT: 0, trajSpeed: 1, trajPlaying: true,
     mode: 'drive', camMode: 'diag', zoom: 1, orbitAz: 2.36, orbitEl: 0.42, mapAz: 0.42,
+    camYaw: 0, camPitch: 0, camPtrs: new Map(), camDragId: null, camPinchD: 0, camMoved: 0, dragX: 0, dragY: 0,
     showTrail: false, showGuide: true, showMirror: true, showBanner: true, sound: true, showCtl: true,
     keys: {}, ped: { gas: new Set(), brake: new Set() },
     wheelDeg: 0, wheelPtr: null, wheelAng: 0, wheelDragging: false, wheelLatch: false,
@@ -94,6 +95,7 @@
     S.showHint = (S.mode === 'drive');
     S.rollDist = 0; S.prevV = 0;
     resetDriveCtl();
+    S.camYaw = 0; S.camPitch = 0; S.zoom = 1; updateViewState();
     const dg = $('dGears'); if (dg) dg.classList.toggle('no-steps', course.spec.trans !== 'manual');
     clearTrail();
     // UI 메타
@@ -379,7 +381,7 @@
         $('tlTime').textContent = U.fmtTime(S.trajT) + ' / ' + U.fmtTime(dur);
       }
       // 보기 상태
-      $('viewState').textContent = '시점: ' + CAM_LABEL[S.camMode];
+      updateViewState();
       // 돌발 경고
       const su = S.sim.sudden;
       const showSud = S.mode === 'drive' && su && su.armed && !su.ok && !su.failed;
@@ -447,18 +449,53 @@
     }
   }
 
-  /* ───────────── 카메라 ───────────── */
+  /* ───────────── 카메라 (드래그 회전 · 핀치/휠 줌 오프셋) ───────────── */
+  // 시점 오프셋 초기화 (원위치 · 시점 버튼 재탭)
+  function resetCamOffsets(keepView) {
+    S.camYaw = 0; S.camPitch = 0;
+    if (!keepView) { S.zoom = 1; S.orbitAz = 2.36; S.orbitEl = 0.42; }
+    updateViewState();
+  }
+  function updateViewState() {
+    const el = $('viewState'); if (!el) return;
+    const yd = Math.round(S.camYaw * 180 / Math.PI), pd = Math.round(S.camPitch * 180 / Math.PI);
+    let s = '시점: ' + CAM_LABEL[S.camMode];
+    if (S.mode === 'map') { if (Math.abs(yd) >= 1) s += ' · 회전 ' + yd + '°'; if (Math.abs(pd) >= 1) s += ' · 기울기 ' + pd + '°'; }
+    else { if (Math.abs(yd) >= 1) s += ' · 좌우 ' + yd + '°'; if (Math.abs(pd) >= 1) s += ' · 상하 ' + pd + '°'; }
+    if (Math.abs(S.zoom - 1) >= 0.01) s += ' · 줌 ' + S.zoom.toFixed(2) + '×';
+    el.textContent = s;
+  }
+  const _v0 = new THREE.Vector3(), _v1 = new THREE.Vector3(), _q1 = new THREE.Quaternion(), _ax = new THREE.Vector3();
+  // 기준 위치 pos0 · 목표 T0 를 yaw(좌우)·pitch(상하) 만큼 목표 주위로 회전
+  function orbitOffset(pos0, T0) {
+    const v = _v0.copy(pos0).sub(T0);
+    const r = Math.hypot(v.x, v.z);
+    if (r < 1e-4) { camera.position.copy(pos0); return; }
+    const ang = Math.atan2(v.z, v.x) - S.camYaw;
+    const el = U.clamp(Math.atan2(v.y, r) + S.camPitch, -0.12, 1.5);
+    const hr = r * Math.cos(el);
+    camera.position.set(T0.x + Math.cos(ang) * hr, T0.y + r * Math.sin(el), T0.z + Math.sin(ang) * hr);
+  }
+  // 1인칭(운전석·앞문): 눈 위치 고정, 시선만 좌우·상하 회전
+  function applyLookOffset() {
+    if (Math.abs(S.camYaw) > 1e-5) { _ax.set(0, 1, 0); _q1.setFromAxisAngle(_ax, -S.camYaw); camera.quaternion.premultiply(_q1); }
+    if (Math.abs(S.camPitch) > 1e-5) { _ax.set(1, 0, 0); _q1.setFromAxisAngle(_ax, -S.camPitch); camera.quaternion.premultiply(_q1); }
+  }
+
   function updateMainCamera(pose, dt) {
     const spec = S.sim.spec;
     camera.up.set(0, 1, 0);
     if (S.mode === 'map') {
       const b = S.world.bounds;
-      const span = Math.max(b.w + 34, b.d + 34, 80);
-      const D = span * 0.74, H = span * 0.9;
-      if (!S.dragging) S.mapAz += dt * 0.05;
-      camera.fov = 42; camera.near = 1; camera.far = 2000;
-      camera.position.set(b.cx + Math.sin(S.mapAz) * D, H, b.cz + Math.cos(S.mapAz) * D);
-      camera.lookAt(b.cx, 0, b.cz);
+      const F = S.mapFocus || { cx: b.cx, cz: b.cz, span: Math.hypot(b.w, b.d) * 1.32 + 26 };
+      const span = F.span;
+      const zm = S.zoom;
+      const D = span * 0.55 * zm, H = span * 1.3 * zm;
+      camera.fov = 42; camera.near = 1; camera.far = 4000;
+      _v1.set(F.cx, 0, F.cz);
+      _v0.set(F.cx + Math.sin(S.mapAz) * D, H, F.cz + Math.cos(S.mapAz) * D);
+      orbitOffset(_v0, _v1);
+      camera.lookAt(F.cx, 0, F.cz);
       camera.updateProjectionMatrix();
       return;
     }
@@ -473,28 +510,36 @@
     const zm = S.zoom;
     switch (S.camMode) {
       case 'diag': {
-        const az = 2.38, dist = spec.camDist * 0.95 * zm * aspK, hgt = spec.camH * 0.8 * zm * (0.55 + 0.45 * aspK);
-        camera.position.set(pose.x + Math.cos(pose.h + az) * dist, cy + hgt, pose.z + Math.sin(pose.h + az) * dist);
-        camera.lookAt(pose.x + ch * 0.8, cy + spec.H * 0.42, pose.z + sh * 0.8);
+        const dist = spec.camDist * 0.95 * zm * aspK, hgt = spec.camH * 0.8 * zm * (0.55 + 0.45 * aspK);
+        _v1.set(pose.x + ch * 0.8, cy + spec.H * 0.42, pose.z + sh * 0.8);
+        _v0.set(pose.x + Math.cos(pose.h + 2.38) * dist, cy + hgt, pose.z + Math.sin(pose.h + 2.38) * dist);
+        orbitOffset(_v0, _v1);
+        camera.lookAt(_v1);
         break;
       }
       case 'orbit': {
-        const az = S.orbitAz, el = S.orbitEl, dist = spec.camDist * 0.95 * zm * aspK;
-        camera.position.set(pose.x + Math.cos(pose.h + az) * dist * Math.cos(el), cy + spec.H * 0.4 + dist * Math.sin(el), pose.z + Math.sin(pose.h + az) * dist * Math.cos(el));
-        camera.lookAt(pose.x, cy + spec.H * 0.4, pose.z);
-        if (!S.dragging) S.orbitAz += dt * 0.1;
+        const dist = spec.camDist * 0.95 * zm * aspK;
+        if (!S.camDragId && S.camYaw === 0) S.orbitAz += dt * 0.1; // 드래그 전에는 천천히 자동 회전
+        const az = S.orbitAz, el = S.orbitEl;
+        _v1.set(pose.x, cy + spec.H * 0.4, pose.z);
+        _v0.set(pose.x + Math.cos(pose.h + az) * dist * Math.cos(el), cy + spec.H * 0.4 + dist * Math.sin(el), pose.z + Math.sin(pose.h + az) * dist * Math.cos(el));
+        orbitOffset(_v0, _v1);
+        camera.lookAt(_v1);
         break;
       }
       case 'rear': {
         const dist = spec.camDist * 0.6 * zm * aspK;
-        camera.position.set(pose.x - ch * (spec.L * 0.5 + dist), cy + spec.camH * 0.58 * zm, pose.z - sh * (spec.L * 0.5 + dist));
-        camera.lookAt(pose.x + ch * 1.5, cy + spec.H * 0.45, pose.z + sh * 1.5);
+        _v1.set(pose.x + ch * 1.5, cy + spec.H * 0.45, pose.z + sh * 1.5);
+        _v0.set(pose.x - ch * (spec.L * 0.5 + dist), cy + spec.camH * 0.58 * zm, pose.z - sh * (spec.L * 0.5 + dist));
+        orbitOffset(_v0, _v1);
+        camera.lookAt(_v1);
         break;
       }
       case 'driver': {
         const e = spec.eye;
         camera.position.copy(W2(e[0], e[1], e[2]));
         camera.lookAt(W2(e[0] + 18, e[1] - 0.55, e[2]));
+        applyLookOffset();
         break;
       }
       case 'door': {
@@ -502,18 +547,25 @@
         const t = W2(e[0] + 12, e[1] - 1.0, e[2] + sd * 1.6);
         camera.position.copy(W2(e[0] + 0.15, e[1], e[2] + sd * 0.25));
         camera.lookAt(t);
+        applyLookOffset();
         break;
       }
       case 'wheel': {
-        const lx = -spec.wb / 2, sd = -1;
-        camera.position.copy(W2(lx - 2.3, 0.95 + spec.wr, -(spec.W / 2 + 2.7) * zm));
-        camera.lookAt(W2(lx, 0.18, -(spec.W / 2 - 0.35)));
+        const lx = -spec.wb / 2;
+        _v1.copy(W2(lx, 0.18, -(spec.W / 2 - 0.35)));
+        _v0.copy(W2(lx - 2.3, 0.95 + spec.wr, -(spec.W / 2 + 2.7) * zm));
+        orbitOffset(_v0, _v1);
+        camera.lookAt(_v1);
         break;
       }
       case 'top': {
         const hgt = spec.camDist * 1.55 * zm * aspK;
-        camera.up.set(ch, 0, sh);
-        camera.position.set(pose.x, cy + hgt, pose.z);
+        // 기본은 정수리 위에서 수직 하향, 드래그로 기울기(el)·회전(yaw) 변경
+        const el = U.clamp(Math.PI / 2 + S.camPitch, 0.5, Math.PI / 2);
+        const upA = Math.atan2(sh, ch) - S.camYaw;
+        camera.up.set(Math.cos(upA), 0, Math.sin(upA));
+        const hr = hgt * Math.cos(el);
+        camera.position.set(pose.x + Math.cos(upA - Math.PI / 2) * hr, cy + hgt * Math.sin(el), pose.z + Math.sin(upA - Math.PI / 2) * hr);
         camera.lookAt(pose.x, cy, pose.z);
         break;
       }
@@ -737,16 +789,23 @@
       document.querySelectorAll('#spdBtns button').forEach(x => x.classList.toggle('on', x === b));
     }));
 
-    // 시점 프리셋
+    // 시점 프리셋 (같은 시점 재탭 → 오프셋·줌 초기화)
     document.querySelectorAll('#views button').forEach(b => b.addEventListener('click', () => {
+      const same = S.camMode === b.dataset.cam;
       S.camMode = b.dataset.cam;
       document.querySelectorAll('#views button').forEach(x => x.classList.toggle('on', x === b));
-      if (S.camMode === 'orbit') { S.orbitAz = 2.38; S.orbitEl = 0.42; }
-      $('viewState').textContent = '시점: ' + CAM_LABEL[S.camMode];
+      if (S.camMode === 'orbit' && !same) { S.orbitAz = 2.38; S.orbitEl = 0.42; }
+      S.camYaw = 0; S.camPitch = 0;
+      if (same) S.zoom = 1;
+      updateViewState();
     }));
-    $('zIn').addEventListener('click', () => { S.zoom = U.clamp(S.zoom * 0.86, 0.4, 2.4); });
-    $('zOut').addEventListener('click', () => { S.zoom = U.clamp(S.zoom * 1.16, 0.4, 2.4); });
-    $('zReset').addEventListener('click', () => { S.zoom = 1; S.orbitAz = 2.38; S.orbitEl = 0.42; S.camMode = 'diag'; document.querySelectorAll('#views button').forEach(x => x.classList.toggle('on', x.dataset.cam === 'diag')); $('viewState').textContent = '시점: 사선'; });
+    $('zIn').addEventListener('click', () => { S.zoom = U.clamp(S.zoom * 0.86, 0.4, 2.4); updateViewState(); });
+    $('zOut').addEventListener('click', () => { S.zoom = U.clamp(S.zoom * 1.16, 0.4, 2.4); updateViewState(); });
+    $('zReset').addEventListener('click', () => {
+      S.zoom = 1; S.orbitAz = 2.38; S.orbitEl = 0.42; S.camYaw = 0; S.camPitch = 0;
+      S.camMode = 'diag'; document.querySelectorAll('#views button').forEach(x => x.classList.toggle('on', x.dataset.cam === 'diag'));
+      updateViewState();
+    });
 
     // 핸들 중앙 · 기어 (하단 바 + 운전 조작계)
     $('btnCenter').addEventListener('click', centerWheel);
@@ -852,25 +911,65 @@
       S.ped.gas.clear(); S.ped.brake.clear();
       $('pedGas').classList.remove('down'); $('pedBrake').classList.remove('down');
       S.wheelPtr = null; S.wheelDragging = false; wheelWrap.classList.remove('drag');
-      S.dragging = false;
+      S.camPtrs.clear(); S.camDragId = null; S.camPinchD = 0; S.dragging = false; S.camMoved = 0;
     }
+    // 시점 상태 표기
+    const _origUpdateView = updateViewState;
+    W.__updateViewState = _origUpdateView;
 
-    // 캔버스 드래그 (입체 회전 · 지도 회전)
+    // ── 캔버스 드래그(터치·마우스): 자유 시점 회전 + 두 손가락 핀치/마우스 휠 줌 ──
+    // pointerId별로 독립 추적해 핸들·페달(다른 pointerId)과 충돌하지 않는다.
+    const camDist = () => { if (S.camPtrs.size < 2) return 0; const a = [...S.camPtrs.values()]; return Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y); };
+    const endCamPtr = id => {
+      if (!S.camPtrs.has(id)) return;
+      S.camPtrs.delete(id);
+      if (S.camDragId === id) {
+        S.camDragId = null; S.dragging = false; S.dragX = 0; S.dragY = 0;
+        if (S.camPtrs.size === 1) { const p = [...S.camPtrs.entries()][0]; S.camDragId = p[0]; S.dragX = p[1].x; S.dragY = p[1].y; S.dragging = true; }
+      }
+      S.camPinchD = camDist();
+      canvas.classList.remove('camgrab');
+    };
     canvas.addEventListener('pointerdown', e => {
-      if (S.mode === 'map') { S.dragging = true; S.dragX = e.clientX; }
-      else if (S.camMode === 'orbit') { S.dragging = true; S.dragX = e.clientX; S.dragY = e.clientY; }
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault(); ensureAudio();
+      S.camPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) { }
+      if (S.camPtrs.size === 1) { S.camDragId = e.pointerId; S.dragX = e.clientX; S.dragY = e.clientY; S.dragging = true; S.camMoved = 0; }
+      else if (S.camPtrs.size === 2) { S.camPinchD = camDist(); S.dragging = false; S.camDragId = null; }
+      canvas.classList.add('camgrab');
     });
     W.addEventListener('pointermove', e => {
-      if (!S.dragging) return;
-      const dx = e.clientX - S.dragX;
-      if (S.mode === 'map') { S.mapAz += dx * 0.006; S.dragX = e.clientX; return; }
-      const dy = e.clientY - S.dragY;
-      S.dragX = e.clientX; S.dragY = e.clientY;
-      S.orbitAz -= dx * 0.006;
-      S.orbitEl = U.clamp(S.orbitEl + dy * 0.004, 0.08, 1.28);
+      const p = S.camPtrs.get(e.pointerId);
+      if (!p) return;
+      const dx = e.clientX - p.x, dy = e.clientY - p.y;
+      p.x = e.clientX; p.y = e.clientY;
+      if (S.camPtrs.size >= 2) {
+        const d = camDist();
+        if (S.camPinchD > 8 && d > 8) {
+          S.zoom = U.clamp(S.zoom * (S.camPinchD / d), 0.4, 2.4);
+          updateViewState();
+        }
+        S.camPinchD = d;
+        return;
+      }
+      if (e.pointerId !== S.camDragId) return;
+      S.camYaw += dx * 0.005; S.camPitch += dy * 0.004;
+      S.camPitch = U.clamp(S.camPitch, -1.1, 1.1);
+      S.camMoved += Math.abs(dx) + Math.abs(dy);
+      updateViewState();
     });
-    W.addEventListener('pointerup', e => { S.dragging = false; cleanupPointer(e.pointerId); });
-    W.addEventListener('pointercancel', e => { cleanupPointer(e.pointerId); });
+    const onCamUp = e => { endCamPtr(e.pointerId); };
+    canvas.addEventListener('pointerup', onCamUp);
+    canvas.addEventListener('pointercancel', onCamUp);
+    canvas.addEventListener('lostpointercapture', onCamUp);
+    canvas.addEventListener('wheel', e => {
+      e.preventDefault();
+      const k = Math.exp(U.clamp(e.deltaY, -240, 240) * 0.0016);
+      S.zoom = U.clamp(S.zoom * k, 0.4, 2.4);
+      updateViewState();
+    }, { passive: false });
+    canvas.addEventListener('contextmenu', e => e.preventDefault());
 
     // 종료 모달
     $('finRetry').addEventListener('click', () => { $('finish').hidden = true; if (S.mode !== 'drive') setMode('drive'); S.sim.reset(); resetDriveCtl(); });
@@ -926,7 +1025,8 @@
   EX.app = {
     setMode, loadLicense, ensureTraj, setGear, centerWheel, resetDriveCtl,
     seek(t) { ensureTraj(); S.trajT = U.clamp(t, 0, S.traj.duration); S.lastStepShown = -1; S.lastHud = 0; },
-    setCam(c) { S.camMode = c; document.querySelectorAll('#views button').forEach(x => x.classList.toggle('on', x.dataset.cam === S.camMode)); },
+    setCam(c) { S.camMode = c; S.camYaw = 0; S.camPitch = 0; document.querySelectorAll('#views button').forEach(x => x.classList.toggle('on', x.dataset.cam === S.camMode)); updateViewState(); },
+    resetView() { S.zoom = 1; S.orbitAz = 2.38; S.orbitEl = 0.42; S.camYaw = 0; S.camPitch = 0; S.camMode = 'diag'; document.querySelectorAll('#views button').forEach(x => x.classList.toggle('on', x.dataset.cam === 'diag')); updateViewState(); },
     restartAuto() { S.trajT = 0; S.trajPlaying = true; updatePlayBtn(); },
     pauseAuto() { S.trajPlaying = false; updatePlayBtn(); }
   };

@@ -390,3 +390,6 @@ body.mode-drive #tlbar{display:none}
   #mapCard{top:44px;width:250px;max-height:calc(100% - 56px);padding:8px 10px}
   #mapList{font-size:10px;line-height:1.5}
 }
+/* 캔버스 자유 시점 드래그 */
+#gl{cursor:grab}
+#gl.camgrab{cursor:grabbing}

@@ -241,7 +241,15 @@
     const scene = new THREE.Scene();
     const lights = buildSkyAndLights(scene);
     const b = P.bounds();
-    const halfW = course.halfW;
+    // 지도(입체 지도) 화면이 베이·여유 공간까지 담도록 경계 확장
+    if (course.zones) for (const z of course.zones) {
+      if (z.kind === 'flare') continue;
+      for (const ss of [z.s0, z.s1]) for (const ll of [z.lat0, z.lat1]) {
+        const pp = P.pt(ss, ll);
+        b.x0 = Math.min(b.x0, pp.x); b.x1 = Math.max(b.x1, pp.x); b.z0 = Math.min(b.z0, pp.z); b.z1 = Math.max(b.z1, pp.z);
+      }
+    }
+    b.w = b.x1 - b.x0; b.d = b.z1 - b.z0; b.cx = (b.x0 + b.x1) / 2; b.cz = (b.z0 + b.z1) / 2;
     const bw = Math.max(b.w, b.d, 120) + 150;
     const cx = b.cx, cz = b.cz;
 
@@ -264,120 +272,203 @@
     const roadG = new THREE.Group(); scene.add(roadG);
     const guideG = new THREE.Group(); scene.add(guideG);
     const sEnd = P.L;
-    // 도로 본체 (아스팔트)
-    roadG.add(ribbon(P, 0, sEnd, -halfW, halfW, 0.02, mats.asphalt));
+    const HW = sv => course.halfWAt(sv);
+    // 구간별 폭이 바뀌는 도로 본체 (아스팔트)
+    roadG.add(ribbon(P, 0, sEnd, sv => -HW(sv), sv => HW(sv), 0.02, mats.asphalt, { step: 0.4 }));
     // 갓길 (콘크리트)
-    roadG.add(ribbon(P, 0, sEnd, -halfW - 1.0, -halfW, 0.012, mats.shoulder));
-    roadG.add(ribbon(P, 0, sEnd, halfW, halfW + 1.0, 0.012, mats.shoulder));
+    roadG.add(ribbon(P, 0, sEnd, sv => -HW(sv) - 1.0, sv => -HW(sv), 0.012, mats.shoulder, { step: 0.5 }));
+    roadG.add(ribbon(P, 0, sEnd, sv => HW(sv), sv => HW(sv) + 1.0, 0.012, mats.shoulder, { step: 0.5 }));
     // 연석
-    roadG.add(ribbon(P, 0, sEnd, -halfW - 1.16, -halfW - 1.0, 0.12, mats.kerb));
-    roadG.add(ribbon(P, 0, sEnd, halfW + 1.0, halfW + 1.16, 0.12, mats.kerb));
-
-    // 주차 구획(베이) 노면 + 선
-    const bays = course.bays || [];
-    const gapsR = [], gapsL = [];
-    for (const bay of bays) {
-      roadG.add(ribbon(P, bay.s0, bay.s1, Math.min(halfW, bay.lat0 - 0.3), bay.lat1, 0.023, mats.asphalt));
-      // 구획 외곽선 (흰색)
-      roadG.add(ribbon(P, bay.s0, bay.s1, bay.lat1 - 0.14, bay.lat1, 0.034, mats.white));
-      roadG.add(ribbon(P, bay.s0, bay.s0 + 0.18, halfW - 0.25, bay.lat1, 0.034, mats.white));
-      roadG.add(ribbon(P, bay.s1 - 0.18, bay.s1, halfW - 0.25, bay.lat1, 0.034, mats.white));
-      if (bay.lat > 0) gapsR.push([bay.s0 - 0.1, bay.s1 + 0.1]); else gapsL.push([bay.s0 - 0.1, bay.s1 + 0.1]);
+    roadG.add(ribbon(P, 0, sEnd, sv => -HW(sv) - 1.16, sv => -HW(sv) - 1.0, 0.12, mats.kerb, { step: 0.5 }));
+    roadG.add(ribbon(P, 0, sEnd, sv => HW(sv) + 1.0, sv => HW(sv) + 1.16, 0.12, mats.kerb, { step: 0.5 }));
+    // 조건을 만족하는 s 구간에만 리본 추가
+    function ribbonIf(s0, s1, cond, latA, latB, yOff, material, opts) {
+      let a = null; const stp = 0.25;
+      for (let s = s0; s < s1; s += stp) {
+        const ok = cond(s + stp / 2);
+        if (ok && a === null) a = s;
+        if ((!ok || s + stp >= s1) && a !== null) { const e2 = ok ? Math.min(s1, s + stp) : s; if (e2 - a > 0.05) roadG.add(ribbon(P, a, e2, latA, latB, yOff, material, opts)); a = null; }
+      }
     }
-    // 검지선(노란선) — 바깥 끝이 halfW
-    ribbonEx(P, 0, sEnd, halfW - 0.22, halfW, 0.035, mats.yellow, gapsR, { step: 0.4 });
-    ribbonEx(P, 0, sEnd, -halfW, -halfW + 0.22, 0.035, mats.yellow, gapsL, { step: 0.4 });
+    // 2차로(폭 7m) 도로 구간의 중앙선 (10~15cm 황색선)
+    ribbonIf(0, sEnd, sv => HW(sv) >= 3.3, -0.06, 0.06, 0.034, mats.yellow, { step: 0.5 });
+
+    // ── 베이 · 여유 공간 (확인선 · 황색 실선 · 연석 · 모퉁이 반경) ──
+    const zones = course.zones || [];
+    const gapsR = [], gapsL = [];
+    for (const z of zones) {
+      if (z.invisible) continue;
+      const side = (z.lat0 + z.lat1) / 2 < 0 ? -1 : 1;
+      if (z.kind === 'apron') {
+        roadG.add(ribbon(P, z.s0, z.s1, z.lat0, z.lat1, 0.022, mats.asphalt, { step: 0.5 }));
+        roadG.add(ribbon(P, z.s0, z.s1, z.lat0, z.lat0 + 0.14, 0.034, mats.yellow, { step: 0.5 }));
+        roadG.add(ribbon(P, z.s0, z.s1, z.lat1 - 0.14, z.lat1, 0.0345, mats.yellow, { step: 0.5 }));
+        roadG.add(ribbon(P, z.s0, z.s0 + 0.14, z.lat0, z.lat1, 0.034, mats.yellow, { step: 0.5 }));
+        gapsL.push([z.s0, z.s1]);
+        continue;
+      }
+      if (z.kind !== 'bay' && z.kind !== 'deco') continue;
+      const r = z.corner || 0;
+      const lat0 = side > 0 ? z.lat0 : z.lat1;   // 도로에 닿는 쪽
+      const latF = side > 0 ? z.lat1 : z.lat0;   // 차고 후미
+      const dir = side > 0 ? 1 : -1;
+      // 아스팔트 채움
+      roadG.add(ribbon(P, z.s0, z.s1, lat0, latF, 0.0235, mats.asphalt, { step: 0.4 }));
+      if (z.shape === 'parallel') {
+        roadG.add(ribbon(P, z.s0 - 0.07, z.s0 + 0.07, lat0, latF, 0.036, mats.yellow));
+        roadG.add(ribbon(P, z.s1 - 0.07, z.s1 + 0.07, lat0, latF, 0.036, mats.yellow));
+        roadG.add(ribbon(P, z.s0, z.s1, latF - dir * 0.14, latF, 0.036, mats.yellow));
+        if (z.check) roadG.add(ribbon(P, z.s0 + 0.25, z.s1 - 0.25, z.check.lat - 0.1, z.check.lat + 0.1, 0.037, mats.white, { step: 0.3 }));
+        if (z.curb != null) {
+          roadG.add(ribbon(P, z.s0 - 0.6, z.s1 + 0.6, latF + dir * 0.02, z.curb, 0.02, mats.shoulder, { step: 0.5 }));
+          roadG.add(ribbon(P, z.s0 - 0.6, z.s1 + 0.6, z.curb - 0.02, z.curb + 0.18, 0.14, mats.kerb, { step: 0.5 }));
+        }
+        if (side > 0) gapsR.push([z.s0, z.s1]); else gapsL.push([z.s0, z.s1]);
+      } else {
+        // 직각 차고(방향전환·직각주차) : 개구부 양 모퉁이 반경 r 원호 필렛 + 3면 황색 실선 + 확인선
+        if (r > 0) {
+          const latArc = sv => lat0 + dir * (r - Math.sqrt(Math.max(0, r * r - (sv - (z.s0 - r)) ** 2)));
+          const latArcE = sv => lat0 + dir * (r - Math.sqrt(Math.max(0, r * r - (sv - z.s1) ** 2)));
+          roadG.add(ribbon(P, z.s0 - r, z.s0, lat0, latArc, 0.0235, mats.asphalt, { step: 0.15 }));
+          roadG.add(ribbon(P, z.s1, z.s1 + r, lat0, latArcE, 0.0235, mats.asphalt, { step: 0.15 }));
+          const la = sv => latArc(sv), lb = sv => latArc(sv) + dir * 0.14;
+          roadG.add(ribbon(P, z.s0 - r, z.s0, side > 0 ? la : lb, side > 0 ? lb : la, 0.037, mats.yellow, { step: 0.12 }));
+          const le = sv => latArcE(sv), lf = sv => latArcE(sv) + dir * 0.14;
+          roadG.add(ribbon(P, z.s1, z.s1 + r, side > 0 ? le : lf, side > 0 ? lf : le, 0.037, mats.yellow, { step: 0.12 }));
+          if (side > 0) gapsR.push([z.s0 - r, z.s1 + r]); else gapsL.push([z.s0 - r, z.s1 + r]);
+        } else if (side > 0) gapsR.push([z.s0, z.s1]); else gapsL.push([z.s0, z.s1]);
+        roadG.add(ribbon(P, z.s0 - 0.07, z.s0 + 0.07, lat0 + dir * r, latF, 0.036, mats.yellow));
+        roadG.add(ribbon(P, z.s1 - 0.07, z.s1 + 0.07, lat0 + dir * r, latF, 0.036, mats.yellow));
+        roadG.add(ribbon(P, z.s0, z.s1, latF - dir * 0.14, latF, 0.036, mats.yellow));
+        if (z.check) roadG.add(ribbon(P, z.s0 + 0.1, z.s1 - 0.1, z.check.lat - 0.1, z.check.lat + 0.1, 0.037, mats.white, { step: 0.25 }));
+      }
+    }
+    // 검지선(노란선) — 바깥 끝이 halfW(s)
+    ribbonEx(P, 0, sEnd, sv => HW(sv) - 0.22, sv => HW(sv), 0.035, mats.yellow, gapsR, { step: 0.4 });
+    ribbonEx(P, 0, sEnd, sv => -HW(sv), sv => -HW(sv) + 0.22, 0.035, mats.yellow, gapsL, { step: 0.4 });
     // 권장 경로(파란선)
-    const bw2 = Math.max(0.16, Math.min(0.24, halfW * 0.13));
-    const guide = ribbon(P, 0, sEnd, s => P.guideLat(s) - bw2, s => P.guideLat(s) + bw2, 0.045, mats.blue, { step: 0.4 });
+    const bw2 = sv => Math.max(0.08, Math.min(0.24, HW(sv) * 0.13));
+    const guide = ribbon(P, 0, sEnd, s => P.guideLat(s) - bw2(s), s => P.guideLat(s) + bw2(s), 0.045, mats.blue, { step: 0.4 });
     guide.name = 'guidePath';
     guideG.add(guide);
     // 단계 경계 주황 가이드라인
     for (const st of course.steps) {
-      if (st.s0 > 1) guideG.add(ribbon(P, st.s0 - 0.07, st.s0 + 0.07, -halfW, halfW, 0.04, mats.orange, { step: 0.3 }));
-    }
-    // 주차 베이 정지 확인선 (주황)
-    if (course.bayStop != null) {
-      guideG.add(ribbon(P, course.bayStop - 2.4, course.bayStop - 2.26, halfW - 0.2, bays[0].lat1 - 0.2, 0.04, mats.orange));
-      guideG.add(ribbon(P, course.bayStop + 2.26, course.bayStop + 2.4, halfW - 0.2, bays[0].lat1 - 0.2, 0.04, mats.orange));
+      if (st.s0 > 1 && st.s0 < sEnd - 0.5) guideG.add(ribbon(P, st.s0 - 0.07, st.s0 + 0.07, sv => -HW(sv), sv => HW(sv), 0.04, mats.orange, { step: 0.3 }));
     }
     // (P.__extra 로 모인 리본들) 씬에 추가
     if (P.__extra) { for (const m of P.__extra) roadG.add(m); P.__extra = null; }
 
-    // +형 교차로
-    if (course.crosswalk) {
-      const cw = course.crosswalk;
-      roadG.add(ribbon(P, cw.j0, cw.j1, -halfW - 22, halfW + 22, 0.018, mats.asphalt));
-      roadG.add(ribbon(P, cw.j0, cw.j1, -halfW - 22.2, -halfW - 22, 0.03, mats.yellow));
-      roadG.add(ribbon(P, cw.j0, cw.j1, halfW + 22, halfW + 22.2, 0.03, mats.yellow));
-      // 정지선
-      roadG.add(ribbon(P, cw.line - 0.18, cw.line + 0.18, -halfW, halfW, 0.042, mats.white, { step: 0.3 }));
-      // 횡단보도 줄무늬
-      for (let s = cw.x0; s < cw.x1 - 0.05; s += 0.9) roadG.add(ribbon(P, s, Math.min(s + 0.5, cw.x1), -halfW + 0.2, halfW - 0.2, 0.041, mats.white, { step: 0.3 }));
-      // 교차로 안내 화살표
-      for (const la of [-halfW / 2, halfW / 2]) {
-        roadG.add(ribbon(P, cw.j0 + 1.2, cw.j0 + 4.2, la - 0.1, la + 0.1, 0.04, mats.white));
-      }
-      // 신호등 (교차로 앞 모서리 2개)
+    // ── 출발선(50cm 백색선) ──
+    roadG.add(ribbon(P, 0.75, 1.25, sv => -HW(sv), sv => HW(sv), 0.045, mats.white, { step: 0.3 }));
+
+    // ── A 확인선 (대형견인) ──
+    if (course.A != null) {
+      roadG.add(ribbon(P, course.A - 0.1, course.A + 0.1, sv => -HW(sv), sv => HW(sv), 0.045, mats.white, { step: 0.3 }));
+    }
+    // ── 차고 확인선 라벨용 스트립 (대형견인 B선은 bay check 로 그림) ──
+
+    // ── 십자형 교차로 ──
+    if (course.cross) {
+      const cw = course.cross;
+      const EXT = 18;
+      roadG.add(ribbon(P, cw.j0, cw.j1, sv => -HW(sv) - EXT, sv => HW(sv) + EXT, 0.018, mats.asphalt));
+      roadG.add(ribbon(P, cw.j0, cw.j1, sv => -HW(sv) - EXT - 0.2, sv => -HW(sv) - EXT, 0.03, mats.yellow));
+      roadG.add(ribbon(P, cw.j0, cw.j1, sv => HW(sv) + EXT, sv => HW(sv) + EXT + 0.2, 0.03, mats.yellow));
+      // 교차로 모퉁이 (반경 6/4) 대신 도로 가장자리선 연장
       for (const sd of [1, -1]) {
-        const pt = P.pt(cw.j0 - 0.4, sd * (halfW + 1.7));
-        const tl = makeTrafficLight(pt.x, pt.z, -P.at(cw.j0).h + (sd > 0 ? 0 : Math.PI));
-        scene.add(tl);
+        roadG.add(ribbon(P, cw.j0 - 0.07, cw.j0 + 0.07, sd * (HW(cw.j0) + 1.2), sd * (HW(cw.j0) + EXT), 0.03, mats.yellow));
+        roadG.add(ribbon(P, cw.j1 - 0.07, cw.j1 + 0.07, sd * (HW(cw.j0) + 1.2), sd * (HW(cw.j0) + EXT), 0.03, mats.yellow));
       }
-      // 진행방향 반대편 신호등
-      const pt2 = P.pt(cw.j0 - 0.5, -(halfW + 1.7));
-      scene.add(makeTrafficLight(pt2.x, pt2.z, -P.at(cw.j0).h + Math.PI));
+      // 정지선 (30cm)
+      roadG.add(ribbon(P, cw.line - 0.15, cw.line + 0.15, sv => -HW(sv), sv => HW(sv), 0.042, mats.white, { step: 0.3 }));
+      // 진입 방향 횡단보도 (2m)
+      for (let s = cw.x0; s < cw.x1 - 0.02; s += 0.45) roadG.add(ribbon(P, s, Math.min(s + 0.25, cw.x1), sv => -HW(sv) + 0.2, sv => HW(sv) - 0.2, 0.041, mats.white, { step: 0.5 }));
+      // 건너편 횡단보도 (2m)
+      if (cw.far) for (let s = cw.far[0]; s < cw.far[1] - 0.02; s += 0.45) roadG.add(ribbon(P, s, Math.min(s + 0.25, cw.far[1]), sv => -HW(sv) + 0.2, sv => HW(sv) - 0.2, 0.041, mats.white, { step: 0.5 }));
+      // 측면 방향 횡단보도 (2m 밴드)
+      for (const sd of [1, -1]) {
+        for (let k = 0; k < 4; k++) {
+          const l0 = sd * (HW(cw.j0) + 1.6 + k * 0.9), l1 = l0 + sd * 0.45;
+          roadG.add(ribbon(P, cw.j0, cw.j1, l0, l1, 0.041, mats.white, { step: 0.5 }));
+        }
+      }
+      // 신호등
+      for (const sd of [1, -1]) {
+        const pt = P.pt(cw.j0 - 0.6, sd * (HW(cw.j0) + 1.7));
+        scene.add(makeTrafficLight(pt.x, pt.z, -P.at(cw.j0).h + (sd > 0 ? 0 : Math.PI)));
+      }
     }
 
-    // 철길건널목
+    // ── 횡단보도 코스 (너비 4m) ──
+    if (course.ped) {
+      const pd = course.ped;
+      roadG.add(ribbon(P, pd.line - 0.15, pd.line + 0.15, sv => -HW(sv), sv => HW(sv), 0.042, mats.white, { step: 0.3 }));
+      for (let s = pd.x0; s < pd.x1 - 0.02; s += 0.8) roadG.add(ribbon(P, s, Math.min(s + 0.45, pd.x1), sv => -HW(sv) + 0.2, sv => HW(sv) - 0.2, 0.041, mats.white, { step: 0.5 }));
+    }
+
+    // ── 철길건널목 ──
     if (course.rail) {
       const rl = course.rail;
-      roadG.add(ribbon(P, rl.r0, rl.r1, -halfW - 2.6, halfW + 2.6, 0.025, std(0x5c5a55, 0.95, 0.0, { map: TX.concrete() })));
-      // 침목
-      for (let k = 0; k < 5; k++) {
-        const ss = rl.r0 + 0.25 + k * ((rl.r1 - rl.r0 - 0.5) / 4);
-        roadG.add(ribbon(P, ss - 0.1, ss + 0.1, -halfW - 2.4, halfW + 2.4, 0.04, std(0x4a3a2c, 0.95)));
+      roadG.add(ribbon(P, rl.r0, rl.r1, sv => -HW(sv) - 2.6, sv => HW(sv) + 2.6, 0.025, std(0x5c5a55, 0.95, 0.0, { map: TX.concrete() })));
+      // 받침목 14×24×230cm, 35cm 간격
+      for (let k = 0; k < 10; k++) {
+        const ss = rl.r0 + 0.25 + k * 0.35 + 0.02 * k;
+        if (ss > rl.r1 - 0.3) break;
+        roadG.add(ribbon(P, ss - 0.07, ss + 0.07, sv => -HW(sv) - 2.3, sv => HW(sv) + 2.3, 0.04, std(0x4a3a2c, 0.95)));
       }
-      // 레일
-      for (const ss of [rl.r0 + 0.28, rl.r1 - 0.42]) {
-        roadG.add(ribbon(P, ss, ss + 0.14, -halfW - 2.6, halfW + 2.6, 0.06, std(0x9aa3ab, 0.35, 0.8)));
+      // 레일 2개 (받침목 양끝에서 40cm)
+      for (const ss of [rl.r0 + 1.2, rl.r1 - 1.32]) {
+        roadG.add(ribbon(P, ss, ss + 0.14, sv => -HW(sv) - 2.4, sv => HW(sv) + 2.4, 0.06, std(0x9aa3ab, 0.35, 0.8)));
       }
-      roadG.add(ribbon(P, rl.line - 0.18, rl.line + 0.18, -halfW, halfW, 0.045, mats.white, { step: 0.3 }));
-      // 차단기 · 철길 표지
+      roadG.add(ribbon(P, rl.line - 0.15, rl.line + 0.15, sv => -HW(sv), sv => HW(sv), 0.045, mats.white, { step: 0.3 }));
       for (const sd of [1, -1]) {
-        const a = P.at(rl.r0 - 0.8); const pt = P.pt(rl.r0 - 0.8, sd * (halfW + 1.5));
-        const cb = makeCrossbuck(pt.x, pt.z, -a.h + (sd > 0 ? Math.PI / 2 : -Math.PI / 2));
-        scene.add(cb);
+        const a = P.at(rl.r0 - 0.8); const pt = P.pt(rl.r0 - 0.8, sd * (HW(rl.r0) + 1.5));
+        scene.add(makeCrossbuck(pt.x, pt.z, -a.h + (sd > 0 ? Math.PI / 2 : -Math.PI / 2)));
       }
     }
 
-    // 경사로 측벽 · 난간
+    // ── 경사로 측벽 · 난간 · 경사구획선 ──
     if (course.ramp) {
       const rp = course.ramp;
       for (const sd of [1, -1]) {
-        // 경사로 옆 흰 난간
         const railM = std(0xeef0f2, 0.6);
-        for (const la of [sd * (halfW + 0.42)]) {
-          roadG.add(ribbon(P, rp.s0, rp.s3, la - 0.05, la + 0.05, 0.85, railM, { step: 0.5 }));
-          roadG.add(ribbon(P, rp.s0, rp.s3, la - 0.05, la + 0.05, 0.5, railM, { step: 0.5 }));
-        }
-        // 경사로 측면 콘크리트 벽
-        roadG.add(ribbon(P, rp.s0, rp.s3, sd * (halfW + 0.22), sd * (halfW + 0.42), 0.03, std(0xc8c4b8, 0.9)));
+        const la = sv => sd * (HW(sv) + 0.42);
+        roadG.add(ribbon(P, rp.s0, rp.s3, sv => la(sv) - 0.05, sv => la(sv) + 0.05, 0.85, railM, { step: 0.5 }));
+        roadG.add(ribbon(P, rp.s0, rp.s3, sv => la(sv) - 0.05, sv => la(sv) + 0.05, 0.5, railM, { step: 0.5 }));
+        roadG.add(ribbon(P, rp.s0, rp.s3, sv => sd * (HW(sv) + 0.22), sv => sd * (HW(sv) + 0.42), 0.03, std(0xc8c4b8, 0.9)));
       }
-      // 정지구간 노란 박스 표시
-      roadG.add(ribbon(P, rp.s1, rp.s2, -halfW + 0.3, -halfW + 0.48, 0.045, mats.orange));
-      roadG.add(ribbon(P, rp.s1, rp.s2, halfW - 0.48, halfW - 0.3, 0.045, mats.orange));
-      roadG.add(ribbon(P, rp.s1, rp.s1 + 0.2, -halfW + 0.3, halfW - 0.3, 0.045, mats.orange, { step: 0.4 }));
-      roadG.add(ribbon(P, rp.s2 - 0.2, rp.s2, -halfW + 0.3, halfW - 0.3, 0.045, mats.orange, { step: 0.4 }));
+      // 경사구획선 (30cm) : 오르막 시작 1m 지점 / 상부곡선부 시작 1m 못미친 지점
+      const zA = rp.s0 + 1.0, zB = rp.s1 - 1.0;
+      for (const zz of [zA, zB]) {
+        roadG.add(ribbon(P, zz - 0.15, zz + 0.15, sv => -HW(sv) + 0.3, sv => HW(sv) - 0.3, 0.045, mats.orange, { step: 0.3 }));
+      }
+      for (const sd of [1, -1]) {
+        roadG.add(ribbon(P, zA, zB, sv => sd * (HW(sv) - 0.5), sv => sd * (HW(sv) - 0.32), 0.045, mats.orange, { step: 0.4 }));
+      }
     }
 
-    // 종료/출발 게이트
-    scene.add(makeGantry(P, 3.4, halfW, '출발', '#1f7a3e'));
-    if (course.finishLine != null) scene.add(makeGantry(P, Math.min(course.finishLine + 0.6, sEnd - 0.3), halfW, '종료', '#c53a2e'));
+    // ── 교통콘 (2종 소형 연속진로전환) ──
+    if (course.cones) {
+      const coneMat = std(0xff6a1a, 0.6), bandMat = std(0xf4f4f0, 0.6);
+      for (const cn of course.cones) {
+        const pt = P.pt(cn.s, cn.lat), y = P.y(cn.s);
+        const g = new THREE.Group();
+        const base = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.04, 0.36), coneMat); base.position.y = 0.02; g.add(base);
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.55, 12), coneMat); cone.position.y = 0.31; cone.castShadow = true; g.add(cone);
+        const band = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.11, 0.1, 12), bandMat); band.position.y = 0.33; g.add(band);
+        g.position.set(pt.x, y, pt.z);
+        scene.add(g);
+      }
+    }
+
+    // 출발 / 종료 게이트
+    scene.add(makeGantry(P, 2.6, HW(2.6), '출발', '#1f7a3e'));
+    if (course.finishLine != null) scene.add(makeGantry(P, Math.min(course.finishLine + 0.6, sEnd - 0.3), HW(course.finishLine), '종료', '#c53a2e'));
     // 결승 체커선
     if (course.finishLine != null) {
+      const fl = course.finishLine, fw = HW(fl);
       for (let k = 0; k < 8; k++) {
-        roadG.add(ribbon(P, course.finishLine - 0.4, course.finishLine + 0.4, -halfW + k * (2 * halfW / 8), -halfW + (k + 1) * (2 * halfW / 8), 0.046, k % 2 ? mats.white : mats.orange, { step: 0.4 }));
+        roadG.add(ribbon(P, fl - 0.4, fl + 0.4, sv => -fw + k * (2 * fw / 8), sv => -fw + (k + 1) * (2 * fw / 8), 0.046, k % 2 ? mats.white : mats.orange, { step: 0.4 }));
       }
     }
 
@@ -390,9 +481,9 @@
     const lampGap = 30;
     for (let s = 21, k = 0; s < sEnd - 4; s += lampGap, k++) {
       const sd = k % 2 ? 1 : -1;
-      const a = P.at(s), pt = P.pt(s, sd * (halfW + 2.9));
+      const a = P.at(s), pt = P.pt(s, sd * (HW(s) + 2.9));
       if (tooClose(pt.x, pt.z, 1.3)) continue;
-      if (P.dist(pt.x, pt.z) < halfW + 2.8) continue;
+      if (P.dist(pt.x, pt.z) < HW(s) + 2.8) continue;
       const yaw = Math.atan2(sd * Math.sin(a.h), -sd * Math.cos(a.h));
       scene.add(makeLamp(pt.x, pt.z, yaw));
       placed.push([pt.x, pt.z, 0.8]);
@@ -401,9 +492,9 @@
     for (let s = 5; s < sEnd; s += 9 + rnd() * 7) {
       for (const sd of [1, -1]) {
         if (rnd() < 0.35) continue;
-        const la = sd * (halfW + (sd > 0 ? 8.5 : 14.5) + rnd() * 4.5);
+        const la = sd * (HW(s) + (sd > 0 ? 8.5 : 14.5) + rnd() * 4.5);
         const pt = P.pt(s + rnd() * 4, la);
-        if (P.dist(pt.x, pt.z) < halfW + 5.0) continue;
+        if (P.dist(pt.x, pt.z) < HW(s) + 5.0) continue;
         if (tooClose(pt.x, pt.z, 1.6)) continue;
         const kind = rnd() > 0.62 ? 'cone' : 'round';
         const tree = makeTree(pt.x, pt.z, 0.58 + rnd() * 0.3, kind, rnd);
@@ -415,7 +506,7 @@
 
     // ── 시험장 본관 건물 (출발선 왼쪽) ──
     {
-      const s0 = Math.min(8, sEnd / 3), a = P.at(s0), pt = P.pt(s0, -(halfW + 31));
+      const s0 = Math.min(8, sEnd / 3), a = P.at(s0), pt = P.pt(s0, -(HW(s0) + 31));
       const w = 24, d = 10, h = 9.5;
       const g = new THREE.Group();
       const t = TX.bldg('office').clone(); t.needsUpdate = true; t.repeat.set(3, 1);
@@ -436,7 +527,7 @@
     }
 
     // ── 주변 건물들: 경로에서 충분히 떨어진 곳에 절차적 배치 ──
-    const margin = 16;
+    const margin = 16, HWM = 9;
     const tries = 260, wantB = Math.min(56, Math.round((b.w + b.d) / 8));
     let built = 0;
     for (let k = 0; k < tries && built < wantB; k++) {
@@ -455,8 +546,8 @@
       // 경로와의 거리 확인 (건물 네 모서리)
       const rad = Math.hypot(w, d) / 2;
       const pd = P.dist(x, z);
-      if (pd < halfW + rad + 8) continue;
-      if (pd < halfW + rad + 26) { if (style === 'apt') h = Math.min(h, 15); else h = Math.min(h, 12); }
+      if (pd < HWM + rad + 8) continue;
+      if (pd < HWM + rad + 26) { if (style === 'apt') h = Math.min(h, 15); else h = Math.min(h, 12); }
       if (tooClose(x, z, rad + 2)) continue;
       let g;
       if (style === 'shop') {
@@ -479,7 +570,7 @@
     for (let k = 0; k < 40; k++) {
       const ang = rnd() * 6.28, rr = 30 + rnd() * 62;
       const x = cx + Math.cos(ang) * (b.w / 2 + rr * 0.75), z = cz + Math.sin(ang) * (b.d / 2 + rr * 0.75);
-      if (P.dist(x, z) < halfW + 11) continue;
+      if (P.dist(x, z) < HWM + 11) continue;
       if (tooClose(x, z, 5)) continue;
       const w = 6 + rnd() * 2.5, d = 6 + rnd() * 2.5, h = 3.0 + rnd() * 1.2;
       const roofCols = [0xc4552e, 0xd0703a, 0xb24a2c, 0xcc6a36];
