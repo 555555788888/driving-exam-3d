@@ -1,0 +1,767 @@
+/* GitHub Pages 3D 운전면허 기능시험 — 앱 런타임 (렌더러 · PiP 거울 · 카메라 · UI · 입력) */
+(function (W) {
+  'use strict';
+  const EX = W.EX, U = EX.U, $ = U.$;
+  const THREE = W.THREE;
+
+  const S = {
+    licId: 'large', course: null, world: null, vehicle: null, towObj: null,
+    sim: null, traj: null, trajT: 0, trajSpeed: 1, trajPlaying: true,
+    mode: 'auto', camMode: 'diag', zoom: 1, orbitAz: 2.36, orbitEl: 0.42, mapAz: 0.42,
+    showTrail: false, showGuide: true, showMirror: true, showBanner: true, sound: true,
+    keys: {}, touch: { l: false, r: false, gas: false, brk: false },
+    dragging: false, dragX: 0, dragY: 0,
+    pipRects: {}, mirrorCams: {}, pipEls: {},
+    rollDist: 0, prevV: 0, lastHud: 0, lastStepShown: -1, lastScore: -1,
+    hintT: 0, showHint: false, trailCount: 0, trailLastX: 0, trailLastZ: 0, trailMesh: null,
+    audio: null, time: 0, firstDrive: false, ready: false
+  };
+  W.__exam = S;
+
+  let renderer, canvas, camera;
+
+  /* ───────────── 사운드 (간단한 엔진음) ───────────── */
+  function ensureAudio() {
+    if (S.audio) return;
+    try {
+      const AC = W.AudioContext || W.webkitAudioContext;
+      if (!AC) return;
+      const ctx = new AC();
+      const osc = ctx.createOscillator(); osc.type = 'sawtooth'; osc.frequency.value = 42;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 260;
+      const gain = ctx.createGain(); gain.gain.value = 0;
+      osc.connect(lp); lp.connect(gain); gain.connect(ctx.destination);
+      osc.start();
+      S.audio = { ctx, osc, gain, lp };
+    } catch (e) { S.audio = null; }
+  }
+  function blip(freq, dur, type) {
+    if (!S.sound || !S.audio) return;
+    try {
+      const { ctx } = S.audio;
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = type || 'square'; o.frequency.value = freq || 330;
+      g.gain.setValueAtTime(0.05, ctx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + (dur || 0.12));
+      o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + (dur || 0.12) + 0.02);
+    } catch (e) { }
+  }
+  function updateAudio(speed, active) {
+    if (!S.audio) return;
+    const g = (S.sound && active) ? Math.min(0.05, 0.012 + Math.abs(speed) * 0.006) : 0;
+    try {
+      S.audio.gain.gain.setTargetAtTime(g, S.audio.ctx.currentTime, 0.08);
+      S.audio.osc.frequency.setTargetAtTime(36 + Math.abs(speed) * 9, S.audio.ctx.currentTime, 0.08);
+      if (S.audio.ctx.state === 'suspended') S.audio.ctx.resume();
+    } catch (e) { }
+  }
+
+  /* ───────────── 종목 로드 ───────────── */
+  function disposeWorld() {
+    if (S.world && S.world.scene) {
+      S.world.scene.traverse(o => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) {
+          const ms = Array.isArray(o.material) ? o.material : [o.material];
+          for (const m of ms) { if (m.map && !m.map.__shared) m.map.dispose(); m.dispose(); }
+        }
+      });
+    }
+    S.world = null; S.vehicle = null; S.towObj = null;
+  }
+
+  function loadLicense(id) {
+    const course = EX.prepareCourse(EX.COURSES[id]);
+    S.licId = id; S.course = course;
+    disposeWorld();
+    S.world = EX.buildWorld(course);
+    S.vehicle = EX.buildVehicle(course.specKey);
+    S.world.scene.add(S.vehicle.root);
+    if (course.spec.towed) { S.towObj = EX.buildTowedCar(); S.world.scene.add(S.towObj.root); }
+    else if (course.spec.trailer) { S.towObj = EX.buildTrailer(); S.world.scene.add(S.towObj.root); }
+    S.sim = EX.createSim(course);
+    S.sim.onToast = (txt, ok) => toast(txt, ok ? 'ok' : 'bad');
+    S.sim.onDeduct = () => blip(200, 0.16, 'square');
+    S.sim.onFinish = () => showFinish();
+    S.sim.onSudden = () => { toast('돌발! 즉시 정지하세요', 'bad'); blip(880, 0.25, 'sawtooth'); };
+    S.sim.onReset = () => { S.rollDist = 0; clearTrail(); };
+    S.traj = null; S.trajT = 0; S.trajPlaying = true; S.trajSpeed = 1;
+    S.lastStepShown = -1; S.lastScore = -1; S.showHint = false; S.firstDrive = false;
+    S.rollDist = 0; S.prevV = 0;
+    clearTrail();
+    // UI 메타
+    $('brandTitle').textContent = course.name + ' 기능시험 3D';
+    document.title = course.name + ' 기능시험 3D — 3D 운전면허 기능시험';
+    $('licSel').value = id;
+    $('scLimit').textContent = U.fmtTime(course.totalTime);
+    buildBadges(); buildMapCard(); buildPills(course.steps.length);
+    $('finish').hidden = true; $('sudden').hidden = true;
+    updateModeButtons();
+    layoutPips(true);
+    if (S.mode === 'auto' || S.mode === 'map') ensureTraj();
+    if (S.mode === 'auto') S.trajT = 0;
+    S.prevV = 0;
+    requestAnimationFrame(() => { $('loading').hidden = true; S.ready = true; });
+  }
+
+  function ensureTraj() {
+    if (!S.traj && S.course) {
+      S.traj = EX.buildTrajectory(S.course);
+    }
+    return S.traj;
+  }
+
+  /* ───────────── 모드 ───────────── */
+  function setMode(mode) {
+    if (mode === S.mode) return;
+    const prev = S.mode;
+    S.mode = mode;
+    updateModeButtons();
+    document.body.classList.remove('mode-auto', 'mode-drive', 'mode-map');
+    document.body.classList.add('mode-' + mode);
+    if (mode === 'auto') {
+      ensureTraj();
+      if (S.trajT >= S.traj.duration - 0.05) S.trajT = 0;
+      S.trajPlaying = true; updatePlayBtn();
+    }
+    if (mode === 'drive') {
+      if (prev === 'auto') { S.trajPlaying = false; updatePlayBtn(); }
+      if (!S.firstDrive) { S.firstDrive = true; S.showHint = true; S.hintT = 9; }
+      $('finish').hidden = true;
+      S.sim.reset();
+    }
+    if (mode === 'map') { ensureTraj(); }
+    $('sudden').hidden = true;
+    layoutPips(true);
+  }
+  function updateModeButtons() {
+    document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === S.mode));
+  }
+  function updatePlayBtn() {
+    const b = $('tlPlay');
+    b.textContent = S.trajPlaying ? '❚❚ 일시정지' : '▶ 재생';
+  }
+
+  /* ───────────── PiP 레이아웃 ───────────── */
+  function setupPips() {
+    S.pipEls = { LR: $('pipLR'), LF: $('pipLF'), RR: $('pipRR'), RF: $('pipRF'), bumper: $('pipBumper') };
+    for (const k of ['LR', 'LF', 'RR', 'RF', 'bumper']) {
+      S.mirrorCams[k] = new THREE.PerspectiveCamera(k === 'bumper' ? 56 : 42, 1.5, 0.05, 500);
+    }
+  }
+  function layoutPips(force) {
+    for (const k of ['LR', 'LF', 'RR', 'RF', 'bumper']) {
+      const el = S.pipEls[k]; if (!el) continue;
+      const r = el.getBoundingClientRect();
+      S.pipRects[k] = { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+      const c = S.mirrorCams[k]; if (c && r.height > 0) { c.aspect = r.width / r.height; c.updateProjectionMatrix(); }
+    }
+  }
+
+  /* ───────────── 바퀴 자취 (InstancedMesh) ───────────── */
+  const TRAIL_MAX = 1400;
+  function initTrail() {
+    const geo = new THREE.PlaneGeometry(1, 1); geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({ color: 0x0b0d11, transparent: true, opacity: 0.82, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    S.trailMesh = new THREE.InstancedMesh(geo, mat, TRAIL_MAX);
+    S.trailMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    S.trailMesh.count = 0; S.trailMesh.frustumCulled = false;
+    S.trailMesh.renderOrder = 2;
+    S.trailObj = new THREE.Object3D();
+  }
+  function clearTrail() { if (S.trailMesh) { S.trailMesh.count = 0; S.trailCount = 0; S.trailMesh.instanceMatrix.needsUpdate = true; } }
+  function dropTrail(pose) {
+    if (!S.showTrail || !S.trailMesh) return;
+    if (S.trailCount >= TRAIL_MAX - 8) return;
+    const spec = S.sim.spec;
+    const ch = Math.cos(pose.h), sh = Math.sin(pose.h), cy = (pose.y || 0) + 0.055;
+    const ax = spec.track === 0 ? [0] : [1, -1];
+    for (let ai = 0; ai < 2; ai++) {
+      const lx = ai === 0 ? spec.wb / 2 : -spec.wb / 2;
+      const ang = pose.h + (ai === 0 ? pose.steer : 0);
+      for (const sd of ax) {
+        const z = sd * spec.track / 2;
+        const wx = pose.x + ch * lx - sh * z, wz = pose.z + sh * lx + ch * z;
+        const o = S.trailObj;
+        o.position.set(wx, cy, wz);
+        o.rotation.set(0, -ang, 0);
+        o.scale.set(0.72, 1, Math.max(0.2, spec.tw + 0.08));
+        o.updateMatrix();
+        S.trailMesh.setMatrixAt(S.trailCount++, o.matrix);
+      }
+    }
+    S.trailMesh.count = S.trailCount;
+    S.trailMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /* ───────────── 토스트 ───────────── */
+  function toast(txt, cls) {
+    const box = $('toasts');
+    const el = U.el('div', 'tt' + (cls ? ' ' + cls : ''), txt);
+    box.appendChild(el);
+    while (box.children.length > 4) box.removeChild(box.firstChild);
+    setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 2800);
+  }
+
+  /* ───────────── HUD DOM ───────────── */
+  function buildBadges() {
+    const box = $('scBadges'); box.innerHTML = '';
+    for (const b of S.course.badges) {
+      const el = U.el('div', 'badge idle');
+      el.dataset.k = b.k;
+      el.innerHTML = '<span>' + b.l + '</span><b>—</b>';
+      box.appendChild(el);
+    }
+    $('dqBadge').hidden = true;
+  }
+  function buildPills(n) {
+    const box = $('pills'); box.innerHTML = '';
+    for (let i = 0; i < n; i++) {
+      const p = U.el('span', 'pill', String(i + 1));
+      box.appendChild(p);
+    }
+  }
+  function buildMapCard() {
+    const c = S.course;
+    $('mapTitle').textContent = c.name + ' 코스 안내';
+    $('mapDesc').textContent = c.desc + ' · 합격 ' + c.pass + '점 · 지정시간 ' + U.fmtTime(c.totalTime) + ' · 총 길이 ' + Math.round(c.len) + 'm';
+    const ol = $('mapList'); ol.innerHTML = '';
+    for (const st of c.steps) {
+      const li = document.createElement('li');
+      li.innerHTML = '<b>' + st.name + '</b><small>' + Math.round(Math.abs(st.s1 - st.s0)) + 'm' + (st.tl ? ' · ' + st.tl + '초' : '') + (st.rev ? ' · 후진' : '') + '</small>';
+      ol.appendChild(li);
+    }
+  }
+
+  const CAM_LABEL = { orbit: '입체 회전', driver: '운전석', door: '앞문', rear: '뒤', diag: '사선', wheel: '바퀴', top: '위' };
+
+  function updateHUD(pose, now) {
+    const course = S.course, steps = course.steps;
+    const stepIdx = U.clamp(pose.stepIdx, 0, steps.length - 1);
+    const step = steps[stepIdx];
+    if (stepIdx !== S.lastStepShown) {
+      S.lastStepShown = stepIdx;
+      $('bTitle').textContent = step.n + '. ' + step.name;
+      $('bText').textContent = step.text;
+      document.querySelectorAll('#pills .pill').forEach((p, i) => {
+        p.classList.toggle('done', i < stepIdx);
+        p.classList.toggle('now', i === stepIdx);
+      });
+    }
+    // 현재 단계 경과 / 지정시간
+    let stepT;
+    if (S.mode === 'auto' && S.traj) stepT = Math.max(0, S.trajT - (S.traj.stepStart[stepIdx] || 0));
+    else stepT = S.sim.stepT;
+    if (now - S.lastHud > 0.08) {
+      S.lastHud = now;
+      $('bTimer').textContent = U.fmtTime(stepT) + (step.tl ? ' / ' + U.fmtTime(step.tl) : '');
+      // 점수 카드
+      let score, tElapsed, badges;
+      if (S.mode === 'auto' && S.traj) {
+        score = 100; tElapsed = S.trajT;
+        // 자동 시연: 이미 통과한 단계의 배지 시간만 표시
+        badges = {};
+        const bt = S.traj.badgeTimes, bs = S.traj.badgeStep || {};
+        for (const k in bt) { if (bs[k] != null && stepIdx > bs[k]) badges[k] = bt[k]; }
+      } else {
+        score = S.sim.score; tElapsed = S.sim.t; badges = S.sim.badgeTimes;
+      }
+      $('scScore').textContent = String(score);
+      $('scTime').textContent = U.fmtTime(tElapsed);
+      document.querySelectorAll('#scBadges .badge').forEach(el => {
+        const k = el.dataset.k;
+        const t = badges[k];
+        if (t != null) { el.classList.remove('idle'); el.classList.add('done'); el.querySelector('b').textContent = U.fmtTime(t); }
+        else { el.classList.add('idle'); el.classList.remove('done'); el.querySelector('b').textContent = '—'; }
+      });
+      $('dqBadge').hidden = !(S.mode !== 'auto' && S.mode !== 'map' && S.sim.dq);
+      if (S.mode !== 'auto' && S.mode !== 'map' && S.sim.dq) $('dqBadge').textContent = '실격 (연습 계속) · ' + S.sim.dqReason;
+
+      // 속도 · 기어
+      const kmh = Math.round(Math.abs(pose.v) * 3.6);
+      $('spdVal').textContent = String(kmh);
+      let gearR = false, gearN = false, gearD = true;
+      if (S.mode === 'drive' || S.mode === 'map') {
+        gearR = S.sim.gear === 'R'; gearN = S.sim.gear === 'N'; gearD = S.sim.gear === 'D';
+      } else { gearR = pose.v < -0.15; gearN = false; gearD = !gearR; }
+      document.querySelectorAll('#gears button').forEach(b => {
+        const g = b.dataset.g;
+        b.classList.toggle('on', (g === 'R' && gearR) || (g === 'N' && gearN) || (g === 'D' && gearD));
+      });
+      const gn = kmh < 15 ? 1 : kmh < 30 ? 2 : 3;
+      document.querySelectorAll('#gears .gnum').forEach(n => n.classList.toggle('on', gearD && +n.dataset.n === gn));
+
+      // 자동 시연 타임라인
+      if (S.traj) {
+        const dur = S.traj.duration;
+        $('tlSlider').value = String(Math.round(U.clamp(S.trajT / dur, 0, 1) * 1000));
+        $('tlTime').textContent = U.fmtTime(S.trajT) + ' / ' + U.fmtTime(dur);
+      }
+      // 보기 상태
+      $('viewState').textContent = '시점: ' + CAM_LABEL[S.camMode];
+      // 돌발 경고
+      const su = S.sim.sudden;
+      const showSud = S.mode === 'drive' && su && su.armed && !su.ok && !su.failed;
+      $('sudden').hidden = !showSud;
+      // 힌트
+      if (S.showHint && S.mode === 'drive') { $('hint').classList.add('show'); S.hintT -= 0.1; if (S.hintT <= 0) { S.showHint = false; $('hint').classList.remove('show'); } }
+      else $('hint').classList.remove('show');
+    }
+    // 타임라인 진행은 매 프레임
+    if (S.mode === 'auto' && S.traj) {
+      const dur = S.traj.duration;
+      $('tlSlider').value = String(Math.round(U.clamp(S.trajT / dur, 0, 1) * 1000));
+    }
+  }
+
+  /* ───────────── 종료 모달 ───────────── */
+  function showFinish() {
+    const sim = S.sim, c = S.course;
+    const pass = sim.score >= c.pass && !sim.dq;
+    $('finScore').textContent = String(sim.score);
+    $('finTitle').textContent = c.name + ' 기능시험 종료';
+    const msg = $('finMsg');
+    msg.className = 'fin-msg ' + (pass ? 'pass' : 'fail');
+    msg.textContent = pass ? ('합격! (' + c.pass + '점 이상 · ' + U.fmtClock(sim.t) + ')' + (sim.dq ? ' — 다만 실격 사유가 있습니다' : '')) : ('불합격 — ' + (sim.dq ? '실격: ' + sim.dqReason : c.pass + '점 미만'));
+    const ul = $('finLog'); ul.innerHTML = '';
+    if (!sim.log.length) { const li = document.createElement('li'); li.innerHTML = '<span>감점 없음 — 완벽한 주행입니다!</span>'; ul.appendChild(li); }
+    for (const l of sim.log) {
+      const li = document.createElement('li');
+      li.innerHTML = '<span>' + U.fmtTime(l.t) + ' · ' + l.name + '</span><b>−' + l.pts + '</b>';
+      ul.appendChild(li);
+    }
+    $('finish').hidden = false;
+    blip(pass ? 660 : 180, 0.35, pass ? 'triangle' : 'sawtooth');
+  }
+
+  /* ───────────── 자동 시연 재생 ───────────── */
+  function stepAuto(dt) {
+    const traj = ensureTraj();
+    if (S.trajPlaying) {
+      S.trajT += dt * S.trajSpeed;
+      if (S.trajT >= traj.duration) { S.trajT = traj.duration; S.trajPlaying = false; updatePlayBtn(); }
+    }
+    return EX.sampleTraj(traj, S.trajT);
+  }
+
+  /* ───────────── 차량 3D 반영 ───────────── */
+  function applyPose(pose) {
+    const V = S.vehicle, spec = S.sim.spec;
+    if (!V) return;
+    V.root.position.set(pose.x, (pose.y || 0) + 0.01, pose.z);
+    V.root.rotation.set(0, -pose.h, pose.pitch || 0);
+    V.setSteer(pose.steer);
+    V.setRoll(S.rollDist);
+    // 피견인 · 트레일러
+    if (S.towObj) {
+      let th, tx, tz, active = true;
+      if (pose.auto) { th = pose.towH; tx = pose.towX; tz = pose.towZ; active = pose.towActive; }
+      else { const tw = S.sim.tow; if (tw) { th = tw.h; tx = tw.cx; tz = tw.cz; active = tw.active; } }
+      if (tx != null) {
+        const gy = S.course.P.y(S.course.P.locate(tx, tz, S.sim.sC).s);
+        S.towObj.root.visible = active;
+        S.towObj.root.position.set(tx, gy + 0.01, tz);
+        S.towObj.root.rotation.set(0, -th, 0);
+        if (S.towObj.setRoll) S.towObj.setRoll(S.rollDist);
+      }
+    }
+  }
+
+  /* ───────────── 카메라 ───────────── */
+  function updateMainCamera(pose, dt) {
+    const spec = S.sim.spec;
+    camera.up.set(0, 1, 0);
+    if (S.mode === 'map') {
+      const b = S.world.bounds;
+      const span = Math.max(b.w + 34, b.d + 34, 80);
+      const D = span * 0.74, H = span * 0.9;
+      if (!S.dragging) S.mapAz += dt * 0.05;
+      camera.fov = 42; camera.near = 1; camera.far = 2000;
+      camera.position.set(b.cx + Math.sin(S.mapAz) * D, H, b.cz + Math.cos(S.mapAz) * D);
+      camera.lookAt(b.cx, 0, b.cz);
+      camera.updateProjectionMatrix();
+      return;
+    }
+    camera.fov = 50; camera.near = 0.06; camera.far = 900;
+    const aspK = camera.aspect < 1 ? Math.pow(1 / camera.aspect, 0.62) : 1; // 세로 화면에서는 거리를 멀리
+    if (S.camMode.charAt(0) === '@') {
+      const mc = S.mirrorCams[S.camMode.slice(1)];
+      if (mc) { camera.fov = mc.fov; camera.aspect = W.innerWidth / W.innerHeight; camera.position.copy(mc.position); camera.quaternion.copy(mc.quaternion); camera.updateProjectionMatrix(); return; }
+    }
+    const ch = Math.cos(pose.h), sh = Math.sin(pose.h), cy = pose.y || 0;
+    const W2 = (lx, ly, lz) => new THREE.Vector3(pose.x + ch * lx - sh * lz, cy + ly, pose.z + sh * lx + ch * lz);
+    const zm = S.zoom;
+    switch (S.camMode) {
+      case 'diag': {
+        const az = 2.38, dist = spec.camDist * 0.95 * zm * aspK, hgt = spec.camH * 0.8 * zm * (0.55 + 0.45 * aspK);
+        camera.position.set(pose.x + Math.cos(pose.h + az) * dist, cy + hgt, pose.z + Math.sin(pose.h + az) * dist);
+        camera.lookAt(pose.x + ch * 0.8, cy + spec.H * 0.42, pose.z + sh * 0.8);
+        break;
+      }
+      case 'orbit': {
+        const az = S.orbitAz, el = S.orbitEl, dist = spec.camDist * 0.95 * zm * aspK;
+        camera.position.set(pose.x + Math.cos(pose.h + az) * dist * Math.cos(el), cy + spec.H * 0.4 + dist * Math.sin(el), pose.z + Math.sin(pose.h + az) * dist * Math.cos(el));
+        camera.lookAt(pose.x, cy + spec.H * 0.4, pose.z);
+        if (!S.dragging) S.orbitAz += dt * 0.1;
+        break;
+      }
+      case 'rear': {
+        const dist = spec.camDist * 0.6 * zm * aspK;
+        camera.position.set(pose.x - ch * (spec.L * 0.5 + dist), cy + spec.camH * 0.58 * zm, pose.z - sh * (spec.L * 0.5 + dist));
+        camera.lookAt(pose.x + ch * 1.5, cy + spec.H * 0.45, pose.z + sh * 1.5);
+        break;
+      }
+      case 'driver': {
+        const e = spec.eye;
+        camera.position.copy(W2(e[0], e[1], e[2]));
+        camera.lookAt(W2(e[0] + 18, e[1] - 0.55, e[2]));
+        break;
+      }
+      case 'door': {
+        const e = spec.door, sd = Math.sign(e[2] || -1);
+        const t = W2(e[0] + 12, e[1] - 1.0, e[2] + sd * 1.6);
+        camera.position.copy(W2(e[0] + 0.15, e[1], e[2] + sd * 0.25));
+        camera.lookAt(t);
+        break;
+      }
+      case 'wheel': {
+        const lx = -spec.wb / 2, sd = -1;
+        camera.position.copy(W2(lx - 2.3, 0.95 + spec.wr, -(spec.W / 2 + 2.7) * zm));
+        camera.lookAt(W2(lx, 0.18, -(spec.W / 2 - 0.35)));
+        break;
+      }
+      case 'top': {
+        const hgt = spec.camDist * 1.55 * zm * aspK;
+        camera.up.set(ch, 0, sh);
+        camera.position.set(pose.x, cy + hgt, pose.z);
+        camera.lookAt(pose.x, cy, pose.z);
+        break;
+      }
+    }
+    camera.updateProjectionMatrix();
+  }
+
+  function updateMirrorCams(pose) {
+    const spec = S.sim.spec;
+    const ch = Math.cos(pose.h), sh = Math.sin(pose.h), cy = pose.y || 0;
+    const W2 = (lx, ly, lz) => new THREE.Vector3(pose.x + ch * lx - sh * lz, cy + ly, pose.z + sh * lx + ch * lz);
+    const wd = { LF: [spec.wb / 2, -1, true], LR: [-spec.wb / 2, -1, false], RF: [spec.wb / 2, 1, true], RR: [-spec.wb / 2, 1, false] };
+    for (const k of ['LF', 'LR', 'RF', 'RR']) {
+      const def = wd[k], lx = def[0], sd = def[1], front = def[2];
+      const cam = S.mirrorCams[k];
+      let cp, tg;
+      if (spec.track === 0) {
+        cp = W2(lx + (front ? 1.15 : -1.15), spec.wr + 0.9, sd * 1.05);
+        tg = W2(lx, 0.1, sd * 0.1);
+      } else {
+        const lz = sd * spec.track / 2;
+        if (front) {
+          // 앞바퀴: 앞축 옆 바깥에서 바퀴 접지면과 도로 경계선을 내려다봄
+          cp = W2(lx + 0.85, spec.wr + 0.95 + spec.H * 0.08, lz + sd * (spec.tw / 2 + 1.05 + spec.W * 0.13));
+          tg = W2(lx - 0.05, 0.3, lz + sd * (spec.tw / 2 + 0.02));
+        } else {
+          // 뒷바퀴: 뒷축 옆 바깥 약간 뒤에서
+          cp = W2(lx - 0.85, spec.wr + 0.9 + spec.H * 0.08, lz + sd * (spec.tw / 2 + 1.0 + spec.W * 0.12));
+          tg = W2(lx + 0.05, 0.3, lz + sd * (spec.tw / 2 + 0.02));
+        }
+      }
+      cam.position.copy(cp); cam.lookAt(tg);
+    }
+    const bc = S.mirrorCams.bumper;
+    bc.position.copy(W2(spec.L / 2 + 0.42, spec.wr + 0.7, 0));
+    bc.lookAt(W2(spec.L / 2 + 3.6, 0.02, 0));
+    // PiP 비율 갱신
+    for (const k of ['LR', 'LF', 'RR', 'RF', 'bumper']) {
+      const r = S.pipRects[k], c = S.mirrorCams[k];
+      if (r && r.h > 4) { const asp = r.w / r.h; if (Math.abs(c.aspect - asp) > 0.01) { c.aspect = asp; c.updateProjectionMatrix(); } }
+    }
+  }
+
+  /* ───────────── 렌더 ───────────── */
+  function renderAll() {
+    const w = W.innerWidth, h = W.innerHeight;
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, w, h);
+    renderer.shadowMap.needsUpdate = true;
+    renderer.render(S.world.scene, camera);
+    if (S.mode !== 'map' && S.showMirror) {
+      renderer.setScissorTest(true);
+      for (const k of ['LR', 'LF', 'RR', 'RF', 'bumper']) {
+        const r = S.pipRects[k];
+        if (!r || r.w < 4 || r.h < 4) continue;
+        if (r.x > w || r.y > h || r.x + r.w < 0 || r.y + r.h < 0) continue;
+        const vy = h - r.y - r.h;
+        renderer.setViewport(r.x, vy, r.w, r.h);
+        renderer.setScissor(r.x, vy, r.w, r.h);
+        renderer.render(S.world.scene, S.mirrorCams[k]);
+      }
+      renderer.setScissorTest(false);
+    }
+  }
+
+  /* ───────────── 메인 루프 ───────────── */
+  let lastT = 0, frameN = 0;
+  function frame(nowMs) {
+    requestAnimationFrame(frame);
+    if (!S.world) return;
+    const now = nowMs / 1000;
+    let dt = Math.min(0.05, lastT ? now - lastT : 0.016);
+    lastT = now;
+    S.time += dt; frameN++;
+    const sim = S.sim, spec = sim.spec;
+    let pose;
+
+    if (S.mode === 'auto' && S.traj) {
+      const smp = stepAuto(dt);
+      pose = { x: smp.x, z: smp.z, h: smp.h, steer: smp.steer, v: smp.v, y: smp.y, pitch: smp.pitch, stepIdx: smp.stepIdx, auto: true, towH: smp.towH, towX: smp.towX, towZ: smp.towZ, towActive: smp.towActive };
+      S.rollDist += smp.v * dt;
+      const braking = (S.prevV - smp.v) > 0.006 || (Math.abs(smp.v) < 0.02 && Math.abs(S.prevV) < 0.02 && S.trajPlaying && !S.traj.finishedHold);
+      S.vehicle.setBrake(braking);
+      S.vehicle.setHazard(false, false);
+      S.prevV = smp.v;
+    } else if (S.mode === 'drive') {
+      const k = S.keys;
+      const fwd = !!(k['KeyW'] || k['ArrowUp'] || S.touch.gas);
+      const rev = !!(k['KeyS'] || k['ArrowDown'] || S.touch.brk);
+      const left = !!(k['KeyA'] || k['ArrowLeft'] || S.touch.l);
+      const right = !!(k['KeyD'] || k['ArrowRight'] || S.touch.r);
+      const hand = !!(k['Space']);
+      const input = { fwd, rev, steer: (right ? 1 : 0) - (left ? 1 : 0), hand };
+      EX.stepManual(sim, dt, input);
+      const st = sim.st;
+      const y = sim.P.y(sim.sC);
+      const pitch = Math.atan2(sim.P.y(Math.min(sim.P.L, sim.sC + 0.6)) - sim.P.y(Math.max(0, sim.sC - 0.6)), 1.2);
+      pose = { x: st.x, z: st.z, h: st.h, steer: st.steer, v: st.v, y, pitch, stepIdx: sim.stepIdx };
+      S.rollDist += st.v * dt;
+      S.vehicle.setBrake(rev && sim.gear !== 'R' || hand || (sim.gear === 'R' && fwd));
+      const su = sim.sudden;
+      S.vehicle.setHazard(!!(su && su.stopped && !su.ok), Math.floor(S.time * 2.2) % 2 === 0);
+      updateAudio(st.v, true);
+      S.prevV = st.v;
+    } else { // map
+      if (S.traj) {
+        const smp = EX.sampleTraj(S.traj, S.trajT);
+        pose = { x: smp.x, z: smp.z, h: smp.h, steer: smp.steer, v: 0, y: smp.y, pitch: smp.pitch, stepIdx: smp.stepIdx, auto: true, towH: smp.towH, towX: smp.towX, towZ: smp.towZ, towActive: smp.towActive };
+      } else {
+        const st = sim.st; pose = { x: st.x, z: st.z, h: st.h, steer: st.steer, v: 0, y: 0, pitch: 0, stepIdx: sim.stepIdx };
+      }
+      if (S.mode === 'map') S.mapAz += 0;
+    }
+
+    // 차량 반영
+    if (S.vehicle) S.vehicle.setGlassOpacity((S.mode !== 'map' && (S.camMode === 'driver' || S.camMode === 'door')) ? 0.14 : 0.66);
+    applyPose(pose);
+    if (S.mode !== 'map') {
+      // 자취
+      if (S.showTrail) {
+        const d = Math.hypot(pose.x - S.trailLastX, pose.z - S.trailLastZ);
+        if (d > 0.42) { S.trailLastX = pose.x; S.trailLastZ = pose.z; dropTrail(pose); }
+      }
+    }
+    // 해 그림자 추적
+    S.world.updateSun(pose.x, pose.z);
+    // 가이드 경로 표시
+    if (S.world.guideGroup) S.world.guideGroup.visible = S.showGuide;
+
+    // 카메라
+    updateMainCamera(pose, dt);
+    if (S.mode !== 'map' && S.showMirror) updateMirrorCams(pose);
+    camera.updateProjectionMatrix();
+
+    if (frameN % 30 === 0) layoutPips(false);
+    updateHUD(pose, now);
+    renderAll();
+  }
+
+  /* ───────────── 이벤트 바인딩 ───────────── */
+  function bindEvents() {
+    // 모드
+    document.querySelectorAll('#modes button').forEach(b => b.addEventListener('click', () => { ensureAudio(); setMode(b.dataset.mode); }));
+    // 차종
+    const sel = $('licSel');
+    for (const id of EX.LIC_ORDER) {
+      const o = document.createElement('option');
+      o.value = id; o.textContent = EX.COURSES[id].label;
+      sel.appendChild(o);
+    }
+    sel.addEventListener('change', () => { ensureAudio(); loadLicense(sel.value); });
+
+    // 토글
+    $('tgTrail').addEventListener('click', () => {
+      S.showTrail = !S.showTrail;
+      $('tgTrail').classList.toggle('on', S.showTrail);
+      $('tgTrail').setAttribute('aria-pressed', String(S.showTrail));
+      if (S.showTrail) { clearTrail(); S.trailLastX = 1e9; } else clearTrail();
+    });
+    $('tgGuide').addEventListener('click', () => {
+      S.showGuide = !S.showGuide;
+      $('tgGuide').classList.toggle('on', S.showGuide);
+      $('tgGuide').setAttribute('aria-pressed', String(S.showGuide));
+    });
+    $('tgMirror').addEventListener('click', () => {
+      S.showMirror = !S.showMirror;
+      $('tgMirror').classList.toggle('on', S.showMirror);
+      $('tgMirror').textContent = S.showMirror ? '거울 숨기기' : '거울 보이기';
+      document.body.classList.toggle('hide-mirror', !S.showMirror);
+      layoutPips(true);
+    });
+    $('tgBanner').addEventListener('click', () => {
+      S.showBanner = !S.showBanner;
+      $('tgBanner').classList.toggle('on', S.showBanner);
+      $('tgBanner').textContent = S.showBanner ? '안내 숨기기' : '안내 보이기';
+      document.body.classList.toggle('hide-banner', !S.showBanner);
+    });
+    $('tgSound').addEventListener('click', () => {
+      S.sound = !S.sound; ensureAudio();
+      $('tgSound').classList.toggle('on', S.sound);
+      $('tgSound').textContent = S.sound ? '소리 끄기' : '소리 켜기';
+    });
+    $('btnRestart').addEventListener('click', restart);
+    function restart() {
+      $('finish').hidden = true;
+      if (S.mode === 'auto' || S.mode === 'map') { S.trajT = 0; S.trajPlaying = true; updatePlayBtn(); }
+      if (S.mode === 'drive') S.sim.reset();
+      clearTrail(); S.rollDist = 0; S.prevV = 0;
+      if (S.mode === 'auto') S.trajPlaying = true;
+    }
+    $('btnRestart').addEventListener('click', restart);
+
+    // 자동 시연 타임라인
+    $('tlPlay').addEventListener('click', () => {
+      ensureTraj();
+      if (S.trajT >= S.traj.duration - 0.02) S.trajT = 0;
+      S.trajPlaying = !S.trajPlaying; updatePlayBtn();
+    });
+    $('tlSlider').addEventListener('input', e => {
+      ensureTraj();
+      S.trajT = (+e.target.value / 1000) * S.traj.duration;
+    });
+    document.querySelectorAll('#spdBtns button').forEach(b => b.addEventListener('click', () => {
+      S.trajSpeed = +b.dataset.sp;
+      document.querySelectorAll('#spdBtns button').forEach(x => x.classList.toggle('on', x === b));
+    }));
+
+    // 시점 프리셋
+    document.querySelectorAll('#views button').forEach(b => b.addEventListener('click', () => {
+      S.camMode = b.dataset.cam;
+      document.querySelectorAll('#views button').forEach(x => x.classList.toggle('on', x === b));
+      if (S.camMode === 'orbit') { S.orbitAz = 2.38; S.orbitEl = 0.42; }
+      $('viewState').textContent = '시점: ' + CAM_LABEL[S.camMode];
+    }));
+    $('zIn').addEventListener('click', () => { S.zoom = U.clamp(S.zoom * 0.86, 0.4, 2.4); });
+    $('zOut').addEventListener('click', () => { S.zoom = U.clamp(S.zoom * 1.16, 0.4, 2.4); });
+    $('zReset').addEventListener('click', () => { S.zoom = 1; S.orbitAz = 2.38; S.orbitEl = 0.42; S.camMode = 'diag'; document.querySelectorAll('#views button').forEach(x => x.classList.toggle('on', x.dataset.cam === 'diag')); $('viewState').textContent = '시점: 사선'; });
+
+    // 핸들 중앙 · 기어
+    $('btnCenter').addEventListener('click', () => {
+      S.keys = {}; S.touch.l = S.touch.r = false;
+      if (S.sim) { S.sim.st.steer = 0; }
+    });
+    document.querySelectorAll('#gears button').forEach(b => b.addEventListener('click', () => {
+      if (!S.sim) return;
+      S.sim.gear = b.dataset.g; S.sim.stopSwitch = 0;
+      if (b.dataset.g === 'N') S.sim.st.v = 0;
+    }));
+
+    // 키보드
+    W.addEventListener('keydown', e => {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+      if (e.repeat) return;
+      ensureAudio();
+      S.keys[e.code] = true;
+      if (e.code === 'KeyR') { S.sim.gear = S.sim.gear === 'R' ? 'D' : 'R'; }
+      if (e.code === 'KeyN') { S.sim.gear = 'N'; }
+    });
+    W.addEventListener('keyup', e => { S.keys[e.code] = false; });
+    W.addEventListener('blur', () => { S.keys = {}; });
+
+    // 터치 버튼
+    const bindHold = (id, on, off) => {
+      const el = $(id);
+      const dn = e => { e.preventDefault(); ensureAudio(); on(); };
+      const up = e => { e.preventDefault(); off(); };
+      el.addEventListener('pointerdown', dn);
+      el.addEventListener('pointerup', up);
+      el.addEventListener('pointercancel', up);
+      el.addEventListener('pointerleave', up);
+    };
+    bindHold('tLeft', () => S.touch.l = true, () => S.touch.l = false);
+    bindHold('tRight', () => S.touch.r = true, () => S.touch.r = false);
+    bindHold('tGas', () => S.touch.gas = true, () => S.touch.gas = false);
+    bindHold('tBrake', () => S.touch.brk = true, () => S.touch.brk = false);
+
+    // 캔버스 드래그 (입체 회전 · 지도 회전)
+    canvas.addEventListener('pointerdown', e => {
+      if (S.mode === 'map') { S.dragging = true; S.dragX = e.clientX; }
+      else if (S.camMode === 'orbit') { S.dragging = true; S.dragX = e.clientX; S.dragY = e.clientY; }
+    });
+    W.addEventListener('pointermove', e => {
+      if (!S.dragging) return;
+      const dx = e.clientX - S.dragX;
+      if (S.mode === 'map') { S.mapAz += dx * 0.006; S.dragX = e.clientX; return; }
+      const dy = e.clientY - S.dragY;
+      S.dragX = e.clientX; S.dragY = e.clientY;
+      S.orbitAz -= dx * 0.006;
+      S.orbitEl = U.clamp(S.orbitEl + dy * 0.004, 0.08, 1.28);
+    });
+    W.addEventListener('pointerup', () => { S.dragging = false; });
+
+    // 종료 모달
+    $('finRetry').addEventListener('click', () => { $('finish').hidden = true; if (S.mode !== 'drive') setMode('drive'); S.sim.reset(); });
+    $('finAuto').addEventListener('click', () => { $('finish').hidden = true; if (S.mode !== 'auto') { S.mode = ''; setMode('auto'); } else { S.trajT = 0; S.trajPlaying = true; } });
+    $('finClose').addEventListener('click', () => { $('finish').hidden = true; S.sim.reset(); });
+
+    // 리사이즈
+    W.addEventListener('resize', () => {
+      renderer.setSize(W.innerWidth, W.innerHeight, false);
+      camera.aspect = W.innerWidth / W.innerHeight; camera.updateProjectionMatrix();
+      layoutPips(true);
+    });
+    W.addEventListener('orientationchange', () => setTimeout(() => layoutPips(true), 200));
+  }
+
+  /* ───────────── 초기화 ───────────── */
+  function init() {
+    canvas = $('gl');
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(W.devicePixelRatio || 1, 2));
+    renderer.setSize(W.innerWidth, W.innerHeight, false);
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    camera = new THREE.PerspectiveCamera(50, W.innerWidth / W.innerHeight, 0.06, 900);
+    setupPips();
+    initTrail();
+    bindEvents();
+
+    // URL 파라미터 (?lic=large&mode=drive|auto|map&cam=diag)
+    const q = new URLSearchParams(W.location.search);
+    let lic = q.get('lic'); if (!EX.COURSES[lic]) lic = 'large';
+    const mode = q.get('mode');
+    document.body.classList.add('mode-' + (mode || 'auto'));
+    if (mode === 'drive' || mode === 'auto' || mode === 'map') S.mode = mode;
+    if (q.get('mirror') === '0') { S.showMirror = false; document.body.classList.add('hide-mirror'); $('tgMirror').classList.remove('on'); $('tgMirror').textContent = '거울 보이기'; }
+    if (q.get('guide') === '0') { S.showGuide = false; $('tgGuide').classList.remove('on'); }
+    if (q.get('cam') && CAM_LABEL[q.get('cam')]) {
+      S.camMode = q.get('cam');
+      document.querySelectorAll('#views button').forEach(x => x.classList.toggle('on', x.dataset.cam === S.camMode));
+    }
+    loadLicense(lic);
+    updatePlayBtn();
+    document.body.classList.remove('mode-auto', 'mode-drive', 'mode-map');
+    document.body.classList.add('mode-' + S.mode);
+    updateModeButtons();
+    requestAnimationFrame(ts => { lastT = ts / 1000; requestAnimationFrame(frame); });
+  }
+
+  EX.app = {
+    setMode, loadLicense, ensureTraj,
+    seek(t) { ensureTraj(); S.trajT = U.clamp(t, 0, S.traj.duration); S.lastStepShown = -1; S.lastHud = 0; },
+    setCam(c) { S.camMode = c; document.querySelectorAll('#views button').forEach(x => x.classList.toggle('on', x.dataset.cam === S.camMode)); },
+    restartAuto() { S.trajT = 0; S.trajPlaying = true; updatePlayBtn(); },
+    pauseAuto() { S.trajPlaying = false; updatePlayBtn(); }
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})(window);

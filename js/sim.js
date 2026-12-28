@@ -1,0 +1,460 @@
+/* GitHub Pages 3D 운전면허 기능시험 — 주행 물리 · 채점 · 자동 시연 궤적 */
+(function (W) {
+  'use strict';
+  const EX = W.EX = W.EX || {};
+  const U = EX.U;
+
+  /* ───────────── 차량 물리 (자전거 모델) ───────────── */
+  EX.integrate = function (st, spec, dt, motor, brake, steerCmd) {
+    // 조향각 변화율 제한
+    const rate = spec.steerRate * (Math.abs(st.v) < 0.2 ? 1.5 : 1.0);
+    const ds = steerCmd - st.steer;
+    st.steer += U.clamp(ds, -rate * dt, rate * dt);
+    // 구동
+    if (motor !== 0) {
+      const dir = Math.sign(motor);
+      const dv = spec.acc * Math.abs(motor) * dt * (1 - 0.9 * U.clamp(Math.abs(st.v) / spec.vmax, 0, 1));
+      if (st.v * dir < -0.01) st.v += dir * Math.min(Math.abs(st.v), dv * 1.4);
+      else st.v += dir * dv;
+    }
+    // 제동
+    if (brake > 0) {
+      const dv = spec.brk * brake * dt;
+      if (st.v > 0) st.v = Math.max(0, st.v - dv);
+      else if (st.v < 0) st.v = Math.min(0, st.v + dv);
+    }
+    // 주행저항
+    st.v *= Math.max(0, 1 - 0.22 * dt);
+    if (Math.abs(st.v) < 0.012 && (brake > 0.3 || motor === 0)) st.v = 0;
+    if (Math.abs(st.v) > spec.vmax) st.v = Math.sign(st.v) * spec.vmax;
+    // 자세
+    const yawRate = st.v / spec.wb * Math.tan(st.steer);
+    st.h += yawRate * dt;
+    st.x += Math.cos(st.h) * st.v * dt;
+    st.z += Math.sin(st.h) * st.v * dt;
+    st.dist = (st.dist || 0) + st.v * dt;
+    return st;
+  };
+
+  /* ───────────── 차량 자세 도우미 ───────────── */
+  function wheelPatches(sim, spec, st) {
+    // 접지면 4개(±전후, ±좌우) 모서리 중 바깥쪽 2개씩 → 검지선 판정용 모서리 좌표
+    const out = [];
+    const hl = Math.max(0.12, spec.wr * 0.3), hw = spec.tw / 2;
+    const ax = [spec.wb / 2, -spec.wb / 2];
+    for (let ai = 0; ai < 2; ai++) {
+      const front = ai === 0;
+      const ang = st.h + (front ? st.steer : 0);
+      const fx = Math.cos(ang), fz = Math.sin(ang);
+      const rx = -Math.sin(ang), rz = Math.cos(ang);
+      const lx = ax[ai];
+      for (const sd of (spec.track === 0 ? [0] : [1, -1])) {
+        const z = sd * spec.track / 2;
+        const wcx = st.x + Math.cos(st.h) * lx - Math.sin(st.h) * z;
+        const wcz = st.z + Math.sin(st.h) * lx + Math.cos(st.h) * z;
+        const corners = [];
+        for (const a of [1, -1]) for (const b of (spec.track === 0 ? [1, -1] : [1])) {
+          // a=전후, b=좌우 (트랙이 있으면 양쪽 바퀴의 바깥 모서리만 판정)
+          const ox = wcx + fx * hl * a + rx * hw * b;
+          const oz = wcz + fz * hl * a + rz * hw * b;
+          corners.push([ox, oz]);
+        }
+        out.push({ wheel: (front ? 'F' : 'R') + (sd < 0 ? 'L' : sd > 0 ? 'R' : 'C'), wcx, wcz, corners });
+      }
+    }
+    return out;
+  }
+
+  function towWheelPatches(tow, spec, st) {
+    const out = [];
+    if (!tow) return out;
+    if (tow.kind === 'towed') {
+      // 피견인차: 뒷바퀴만 지면 접촉 (앞바퀴는 들림)
+      const ts = EX.SPECS.towedCar;
+      const ang = tow.h, fx = Math.cos(ang), fz = Math.sin(ang), rx = -Math.sin(ang), rz = Math.cos(ang);
+      const hl = Math.max(0.1, ts.wr * 0.3), hw = ts.tw / 2;
+      const lx = -ts.wb / 2;
+      for (const sd of [1, -1]) {
+        const z = sd * ts.track / 2;
+        const wcx = tow.cx + fx * lx + rx * z, wcz = tow.cz + fz * lx + rz * z;
+        const corners = [];
+        for (const a of [1, -1]) corners.push([wcx + fx * hl * a + rx * hw * sd, wcz + fz * hl * a + rz * hw * sd]);
+        out.push({ wheel: 'T' + (sd < 0 ? 'L' : 'R'), wcx, wcz, corners });
+      }
+    } else if (tow.kind === 'trailer') {
+      const tr = EX.SPECS.trailer;
+      const ang = tow.h, fx = Math.cos(ang), fz = Math.sin(ang), rx = -Math.sin(ang), rz = Math.cos(ang);
+      const hl = 0.16, hw = tr.tw / 2;
+      for (const lx of [-3.2, -4.05]) for (const sd of [1, -1]) {
+        const z = sd * 1.10;
+        const wcx = tow.cx + fx * lx + rx * z, wcz = tow.cz + fz * lx + rz * z;
+        const corners = [];
+        for (const a of [1, -1]) corners.push([wcx + fx * hl * a + rx * hw * sd, wcz + fz * hl * a + rz * hw * sd]);
+        out.push({ wheel: 'TR' + (sd < 0 ? 'L' : 'R'), wcx, wcz, corners });
+      }
+    }
+    return out;
+  }
+
+  EX.makeTow = function (course, spec) {
+    if (spec.towed) return { kind: 'towed', active: true, cx: 0, cz: 0, h: 0, ax: 0, az: 0, specKey: 'towedCar', hitch: spec.hitchBack };
+    if (spec.trailer) return { kind: 'trailer', active: true, cx: 0, cz: 0, h: 0, ax: 0, az: 0, specKey: 'trailer', hitch: spec.wb / 2 + spec.ro - 0.05 };
+    return null;
+  };
+  EX.resetTow = function (tow, st, spec) {
+    if (!tow) return;
+    const tr = EX.SPECS[tow.specKey];
+    const f = { x: Math.cos(st.h), z: Math.sin(st.h) };
+    const hx = st.x - f.x * tow.hitch, hz = st.z - f.z * tow.hitch;
+    tow.h = st.h; tow.active = true;
+    if (tow.kind === 'towed') {
+      // 앞범퍼가 히치에 있음 → 중심 = 히치 - f*(wb/2+fo)
+      const off = tr.wb / 2 + tr.fo;
+      tow.cx = hx - f.x * off; tow.cz = hz - f.z * off;
+      tow.ax = hx - f.x * tr.wb; tow.az = hz - f.z * tr.wb;
+    } else {
+      // 킹핀에서 뒤로: 중심 = 히치 - f*(L/2 - kingpin)
+      const off = tr.L / 2 - tr.kingpin;
+      tow.cx = hx - f.x * off; tow.cz = hz - f.z * off;
+      tow.ax = hx - f.x * tr.wb; tow.az = hz - f.z * tr.wb;
+    }
+  };
+  EX.updateTow = function (tow, st, spec) {
+    if (!tow) return;
+    if (!tow.active) { /* 분리 후: 제자리 */ return; }
+    const tr = EX.SPECS[tow.specKey];
+    const f = { x: Math.cos(st.h), z: Math.sin(st.h) };
+    const hx = st.x - f.x * tow.hitch, hz = st.z - f.z * tow.hitch;
+    let ftH = Math.atan2(hz - tow.az, hx - tow.ax);
+    // 꺾임각 제한
+    const rel = U.wrap(ftH - st.h);
+    const lim = 72 * U.DEG;
+    if (rel > lim) ftH = st.h + lim; else if (rel < -lim) ftH = st.h - lim;
+    const ft = { x: Math.cos(ftH), z: Math.sin(ftH) };
+    tow.ax = hx - ft.x * tr.wb; tow.az = hz - ft.z * tr.wb;
+    tow.h = ftH;
+    if (tow.kind === 'towed') {
+      const off = tr.wb / 2 + tr.fo;
+      tow.cx = hx - ft.x * off; tow.cz = hz - ft.z * off;
+    } else {
+      const off = tr.L / 2 - tr.kingpin;
+      tow.cx = hx - ft.x * off; tow.cz = hz - ft.z * off;
+    }
+  };
+
+  /* ───────────── 코스 채점(수동 주행) ───────────── */
+  EX.createSim = function (course) {
+    const spec = course.spec, P = course.P;
+    const sim = {
+      course, spec, P, halfW: course.halfW,
+      st: { x: 0, z: 0, h: 0, v: 0, steer: 0, dist: 0 },
+      gear: 'D', stopSwitch: 0,
+      score: 100, t: 0, started: false, stepIdx: 0, stepT: 0, stepMaxV: 0,
+      finished: false, dq: false, dqReason: '', badgeTimes: {}, log: [], toasts: [],
+      lineCd: 0, stopState: [], sudden: null, startedPen: false,
+      sHint: 0, sC: 0, latC: 0, sF: 0, sR: 0, loc: null,
+      tow: EX.makeTow(course, spec),
+      revStepDir: 1
+    };
+    sim.reset = function () {
+      const a = P.at(0);
+      sim.st = { x: a.x, z: a.z, h: a.h, v: 0, steer: 0, dist: 0 };
+      sim.gear = 'D'; sim.stopSwitch = 0; sim.score = 100; sim.t = 0; sim.started = false;
+      sim.stepIdx = 0; sim.stepT = 0; sim.stepMaxV = 0; sim.finished = false; sim.dq = false; sim.dqReason = '';
+      sim.badgeTimes = {}; sim.log = []; sim.lineCd = 0; sim.sudden = null; sim.startedPen = false;
+      sim.sHint = 0; sim.sC = 0; sim.latC = 0; sim.sF = 0; sim.sR = 0;
+      sim.stopState = [];
+      sim.tow = EX.makeTow(course, spec);
+      EX.resetTow(sim.tow, sim.st, spec);
+      if (sim.onReset) sim.onReset();
+      sim.locate();
+    };
+    sim.locate = function () {
+      const st = sim.st;
+      const loc = P.locate(st.x, st.z, sim.sHint);
+      sim.sHint = loc.s; sim.sC = loc.s; sim.latC = loc.lat; sim.loc = loc;
+      const L2 = spec.L / 2;
+      const fx = st.x + Math.cos(st.h) * L2, fz = st.z + Math.sin(st.h) * L2;
+      const rx = st.x - Math.cos(st.h) * L2, rz = st.z - Math.sin(st.h) * L2;
+      sim.sF = P.locate(fx, fz, loc.s).s;
+      sim.sR = P.locate(rx, rz, loc.s).s;
+      return loc;
+    };
+    sim.reset();
+    return sim;
+  };
+
+  /* 검지선 접촉 판정: 모든 바퀴(피견인·트레일러 포함)의 접지면 모서리 */
+  EX.checkContact = function (course, sim) {
+    const P = course.P, halfW = course.halfW, bays = course.bays || [];
+    const st = sim.st, spec = sim.spec;
+    let maxEx = 0, hit = null;
+    const patches = wheelPatches(sim, spec, st).concat(towWheelPatches(sim.tow, spec, st));
+    for (const p of patches) {
+      for (const c of p.corners) {
+        const loc = P.locate(c[0], c[1], sim.sHint);
+        const s = loc.s, lat = loc.lat;
+        if (Math.abs(lat) <= halfW) continue;
+        // 베이 구역이면 그 안쪽도 허용
+        let allowed = false, ex = 0;
+        for (const b of bays) {
+          if (s >= b.s0 && s <= b.s1 && lat >= b.lat0 && lat <= b.lat1) { allowed = true; break; }
+        }
+        if (allowed) continue;
+        // 위반 거리
+        ex = Math.abs(lat) - halfW;
+        for (const b of bays) {
+          if (s >= b.s0 && s <= b.s1 && lat > halfW) ex = Math.min(ex, Math.max(0, lat - b.lat1));
+        }
+        if (ex > maxEx) { maxEx = ex; hit = { wheel: p.wheel, s, lat, ex }; }
+      }
+    }
+    return { hit: !!hit, maxEx, info: hit };
+  };
+
+  EX.deduct = function (sim, pts, name) {
+    if (sim.finished) return;
+    sim.score = Math.max(0, sim.score - pts);
+    sim.log.push({ t: sim.t, pts, name });
+    if (sim.onToast) sim.onToast('−' + pts + ' ' + name, false);
+    if (sim.onDeduct) sim.onDeduct(pts, name);
+  };
+  EX.setDQ = function (sim, reason) {
+    if (sim.dq) return;
+    sim.dq = true; sim.dqReason = reason;
+    if (sim.onToast) sim.onToast('실격: ' + reason + ' (연습 계속)', true);
+  };
+
+  function prepStops(step) {
+    const stops = (step.rule && step.rule.stops) || [];
+    return stops.map(s => {
+      const o = Object.assign({ hold: 0.7, holdT: 0, hit: false }, s);
+      if (s.frontS != null) { o.useFront = true; o.c0 = s.frontS - s.win; o.c1 = s.frontS + 0.5; o.mid = s.frontS; }
+      else { o.useFront = false; o.c0 = s.centerS - s.win; o.c1 = s.centerS + s.win; o.mid = s.centerS; }
+      return o;
+    });
+  }
+
+  /* 수동 주행 1프레임 */
+  EX.stepManual = function (sim, dt, input) {
+    const course = sim.course, spec = sim.spec, st = sim.st;
+    dt = Math.min(dt, 0.05);
+    if (sim.finished) {
+      // 종료 후에도 브레이크로 정지 유지
+      EX.integrate(st, spec, dt, 0, 1, 0);
+      sim.locate(); EX.updateTow(sim.tow, st, spec);
+      return;
+    }
+    // 기어 전환 (정지 후 반대 페달 유지)
+    if (sim.gear === 'D' && input.rev && !input.fwd && st.v <= 0.05) {
+      sim.stopSwitch += dt; if (sim.stopSwitch > 0.45) { sim.gear = 'R'; sim.stopSwitch = 0; }
+    } else if (sim.gear === 'R' && input.fwd && !input.rev && st.v >= -0.05) {
+      sim.stopSwitch += dt; if (sim.stopSwitch > 0.45) { sim.gear = 'D'; sim.stopSwitch = 0; }
+    } else sim.stopSwitch = 0;
+
+    let motor = 0, brake = 0;
+    if (sim.gear === 'D') { if (input.fwd) motor = 1; if (input.rev) brake = 1; }
+    else if (sim.gear === 'R') { if (input.rev) motor = -0.8; if (input.fwd) brake = 1; }
+    if (input.hand) brake = 1;
+    const steerCmd = U.clamp(input.steer, -1, 1) * spec.maxSteer * (sim.gear === 'R' ? 1 : 1);
+    EX.integrate(st, spec, dt, motor, brake, steerCmd);
+    sim.locate();
+    EX.updateTow(sim.tow, st, spec);
+
+    // 시간
+    if (!sim.started && Math.abs(st.v) > 0.05) sim.started = true;
+    if (sim.started) sim.t += dt;
+    sim.stepT += dt;
+    sim.stepMaxV = Math.max(sim.stepMaxV, Math.abs(st.v) * 3.6);
+
+    const step = course.steps[sim.stepIdx];
+    // 검지선 접촉
+    sim.lineCd -= dt;
+    const ct = EX.checkContact(course, sim);
+    if (ct.hit && sim.lineCd <= 0) {
+      EX.deduct(sim, step.pen || 5, step.name + ' 검지선 접촉');
+      sim.lineCd = 2.4;
+    }
+    if (ct.maxEx > 1.15) EX.setDQ(sim, '차로 이탈');
+
+    // 규칙: 출발 시간
+    if (step.rule && step.rule.startWithin && !sim.started && !sim.startedPen && sim.t > step.rule.startWithin) {
+      sim.startedPen = true; EX.deduct(sim, 5, '출발 지연 (20초 초과)');
+    }
+    // 규칙: 정지 구역
+    if (step.rule && step.rule.stops) {
+      if (!sim.stopState[sim.stepIdx] || sim.stopState[sim.stepIdx].stepT !== sim.stepT) { /* keep */ }
+      let arr = sim.stopState[sim.stepIdx];
+      if (!arr || arr._stepT === undefined) { arr = prepStops(step); arr._stepT = 0; sim.stopState[sim.stepIdx] = arr; }
+      for (const sdef of arr) {
+        const val = sdef.useFront ? sim.sF : sim.sC;
+        if (val >= sdef.c0 && val <= sdef.c1) {
+          if (Math.abs(st.v) < 0.12) {
+            sdef.holdT += dt;
+            if (sdef.holdT >= sdef.hold) sdef.hit = true;
+          } else sdef.holdT = 0;
+        } else sdef.holdT = 0;
+      }
+    }
+    // 규칙: 돌발상황
+    if (step.rule && step.rule.sudden) {
+      if (!sim.sudden) sim.sudden = { armed: false, t: 0, stopped: false, hold: 0, ok: false, failed: false };
+      const sd = step.rule.sudden, su = sim.sudden;
+      if (!su.armed && sim.sF >= sd.triggerS) { su.armed = true; su.t = 0; if (sim.onSudden) sim.onSudden(); }
+      if (su.armed && !su.stopped) {
+        su.t += dt;
+        if (Math.abs(st.v) < 0.12) { su.stopped = true; su.hold = 0; }
+        else if (su.t > sd.within) { su.failed = true; su.stopped = true; su.hold = 0; EX.deduct(sim, step.claim || 10, '돌발 급정지 미이행'); }
+      }
+      if (su.armed && su.stopped && !su.failed && !su.ok) { su.hold += dt; if (su.hold >= sd.hold) su.ok = true; }
+    }
+
+    // 단계 완료 판정
+    const done = step.rev ? (sim.sC <= step.s1) : (sim.sC >= step.s1);
+    if (done) EX.completeStep(sim);
+  };
+
+  EX.completeStep = function (sim) {
+    const course = sim.course, step = course.steps[sim.stepIdx];
+    if (step.tl && sim.stepT > step.tl) EX.deduct(sim, step.pen || 5, step.name + ' 지정시간 초과');
+    if (step.rule && step.rule.stops) {
+      let arr = sim.stopState[sim.stepIdx];
+      if (!arr || arr._stepT === undefined) arr = prepStops(step);
+      for (const sdef of arr) if (!sdef.hit) EX.deduct(sim, step.claim || 5, sdef.label + ' 미이행');
+    }
+    if (step.rule && step.rule.sudden) {
+      const su = sim.sudden;
+      if (!su || !su.ok) EX.deduct(sim, step.claim || 10, '돌발 급정지 미이행');
+    }
+    if (step.rule && step.rule.minSpeed && sim.stepMaxV < step.rule.minSpeed) {
+      EX.deduct(sim, step.pen || 5, step.name + ' 최저 속도 미달 (' + step.rule.minSpeed + 'km/h 이상)');
+    }
+    if (step.badge) sim.badgeTimes[step.badge] = sim.stepT;
+    if (step.onComplete) step.onComplete(sim);
+    sim.stepIdx++;
+    sim.stepT = 0; sim.stepMaxV = 0;
+    if (step.rule && step.rule.sudden) sim.sudden = null;
+    if (sim.stepIdx >= course.steps.length) {
+      sim.finished = true;
+      sim.finishTime = sim.t;
+      if (sim.onFinish) sim.onFinish();
+    } else if (sim.onStep) sim.onStep(sim.stepIdx);
+  };
+
+  /* ═════════════ 자동 시연 궤적 생성 ═════════════ */
+  EX.buildTrajectory = function (course) {
+    const spec = course.spec, P = course.P, dt = 1 / 60;
+    // 가이드 경로(파란선) 곡률 미리 계산
+    const GN = Math.ceil(P.L / 0.5) + 1;
+    const G = new Array(GN);
+    for (let i = 0; i < GN; i++) {
+      const s = Math.min(P.L, i * 0.5);
+      const p = P.pt(s, P.guideLat(s));
+      G[i] = p;
+    }
+    function curvAt(s, dir) {
+      // 전방 look 구간 최대 곡률
+      let maxK = 0;
+      const look = 5.0;
+      for (let d = 0.5; d < look; d += 1.0) {
+        const iA = U.clamp(Math.round((s + dir * d) / 0.5), 1, GN - 2);
+        const iB = U.clamp(Math.round((s + dir * (d + 1.0)) / 0.5), 1, GN - 2);
+        const ha = Math.atan2(G[iA + 1].z - G[iA - 1].z, G[iA + 1].x - G[iA - 1].x);
+        const hb = Math.atan2(G[iB + 1].z - G[iB - 1].z, G[iB + 1].x - G[iB - 1].x);
+        const k = Math.abs(U.wrap(hb - ha)) / Math.max(0.01, Math.abs((iB - iA) * 0.5));
+        if (k > maxK) maxK = k;
+      }
+      return maxK;
+    }
+    const st = { x: P.at(0).x, z: P.at(0).z, h: P.at(0).h, v: 0, steer: 0, dist: 0 };
+    const tow = EX.makeTow(course, spec);
+    EX.resetTow(tow, st, spec);
+    const plan = course.autoPlanC;
+    let planIdx = 0, dir = plan.length ? plan[0].dir : 1, wait = 1.5, done = false, doneT = 0;
+    const frames = [];
+    const stepStart = [0];
+    let curStep = 0;
+    const badgeTimes = {}, badgeStep = {};
+    const steps = course.steps;
+    let sHint = 0;
+    let maxEx = 0, maxExAt = 0, lastStepSeen = 0;
+    let arrived = false;
+
+    for (let f = 0; f < 60 * 420; f++) {
+      const loc = P.locate(st.x, st.z, sHint); sHint = loc.s;
+      const s = loc.s;
+      // 단계 진행(배너 동기화)
+      while (curStep < steps.length - 1) {
+        const stp = steps[curStep];
+        const end = stp.rev ? (s <= stp.s1 + 0.15) : (s >= stp.s1 - 0.15);
+        if (!end) break;
+        if (stp.badge) { badgeTimes[stp.badge] = f * dt - stepStart[curStep]; badgeStep[stp.badge] = curStep; }
+        curStep++;
+        stepStart[curStep] = f * dt;
+      }
+      // 계획 진행
+      let motor = 0, brake = 0, steerCmd = 0;
+      if (done) {
+        brake = 1; doneT += dt;
+      } else if (wait > 0) {
+        wait -= dt; brake = 1; st.v = 0;
+      } else {
+        const pl = plan[planIdx];
+        const remain = (pl.centerS - s) * dir;
+        if (remain <= 0.14) {
+          st.v = 0; arrived = true;
+          if (planIdx >= plan.length - 1) { done = true; doneT = 0; }
+          else { planIdx++; dir = plan[planIdx].dir; wait = pl.wait; }
+        } else {
+          let vT = Math.min(pl.vmax, Math.sqrt(0.9 / Math.max(0.0008, curvAt(s, dir))) * 0.92);
+          vT = Math.min(vT, Math.sqrt(2 * 1.25 * Math.max(0, remain - 0.12)));
+          const Ld = U.clamp(2.6 + 0.8 * Math.abs(st.v), 2.6, 7.0);
+          const ts = U.clamp(s + dir * Ld, 0, P.L);
+          const tp = P.pt(ts, P.guideLat(ts));
+          let alpha;
+          if (dir > 0) alpha = U.wrap(Math.atan2(tp.z - st.z, tp.x - st.x) - st.h);
+          else alpha = U.wrap(Math.atan2(tp.z - st.z, tp.x - st.x) - (st.h + Math.PI));
+          let sc = Math.atan2(2 * spec.wb * Math.sin(alpha) / Ld, 1);
+          if (dir < 0) sc = -sc;
+          sc = U.clamp(sc, -spec.maxSteer, spec.maxSteer);
+          steerCmd = sc;
+          const dv = vT - Math.abs(st.v);
+          if (dv > 0.03) { motor = dir * U.clamp(dv / 1.0, 0, 1); }
+          else if (dv < -0.03) { brake = U.clamp(-dv / 1.6, 0.12, 1); }
+          else motor = dir * 0.22;
+        }
+      }
+      EX.integrate(st, spec, dt, motor, brake, steerCmd);
+      EX.updateTow(tow, st, spec);
+      // 접지면 위반 최대치 기록
+      const simTmp = { st, spec, tow, sHint };
+      const ct = EX.checkContact(course, simTmp);
+      if (ct.maxEx > maxEx) { maxEx = ct.maxEx; maxExAt = s; }
+      const y = P.y(s);
+      const pitch = Math.atan2(P.y(Math.min(P.L, s + 0.6)) - P.y(Math.max(0, s - 0.6)), 1.2);
+      frames.push(st.x, st.z, st.h, st.steer, st.v, curStep, y, pitch, tow ? tow.h : 0, tow ? tow.cx : 0, tow ? tow.cz : 0, tow ? (tow.active ? 1 : 0) : 0);
+      lastStepSeen = curStep;
+      if (done && doneT >= (plan[plan.length - 1].wait || 2)) { doneT += 0; frames.push(st.x, st.z, st.h, st.steer, 0, curStep, y, pitch, tow ? tow.h : 0, tow ? tow.cx : 0, tow ? tow.cz : 0, tow ? (tow.active ? 1 : 0) : 0); break; }
+    }
+    // 마지막 단계 배지(종료 단계에 배지가 있는 경우)
+    const lastSt = steps[steps.length - 1];
+    if (lastSt.badge && badgeTimes[lastSt.badge] == null) { badgeTimes[lastSt.badge] = frames.length / 12 * dt - (stepStart[steps.length - 1] || 0); badgeStep[lastSt.badge] = steps.length - 1; }
+    const stride = 12;
+    return {
+      dt, stride, n: frames.length / stride, data: new Float32Array(frames), duration: frames.length / stride * dt,
+      stepStart, badgeTimes, badgeStep, maxEx, maxExAt, finalStep: lastStepSeen, len: steps.length
+    };
+  };
+
+  /* 궤적 보간 */
+  EX.sampleTraj = function (traj, t) {
+    const f = U.clamp(t / traj.dt, 0, traj.n - 1.001);
+    const i = Math.floor(f), a = f - i, d = traj.data, S = traj.stride;
+    const o = i * S, p = (i + 1) * S;
+    const L = (k) => d[o + k] + (d[p + k] - d[o + k]) * a;
+    return {
+      x: L(0), z: L(1), h: L(2), steer: L(3), v: L(4), stepIdx: Math.round(d[o + 5]), y: L(6), pitch: L(7),
+      towH: L(8), towX: L(9), towZ: L(10), towActive: d[p + 11] > 0.5, towActiveNow: d[o + 11] > 0.5
+    };
+  };
+})(window);

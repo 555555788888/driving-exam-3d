@@ -1,0 +1,9 @@
+# QA · 임시 스크립트 · 스크린샷 (배포 대상에서 제외)
+_*.py
+_*.png
+_*.jpg
+qa/
+qa_*.png
+!og-image.png
+__pycache__/
+.DS_Store
