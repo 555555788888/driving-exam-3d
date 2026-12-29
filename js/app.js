@@ -18,7 +18,12 @@
     rollDist: 0, prevV: 0, lastHud: 0, lastStepShown: -1, lastScore: -1,
     hintT: 0, showHint: false, trailCount: 0, trailLastX: 0, trailLastZ: 0, trailMesh: null,
     audio: null, time: 0, firstDrive: false, ready: false,
-    lastWheelShown: null, lastFwShown: null, lastStepShownUi: null, lastGearSeen: null
+    lastWheelShown: null, lastFwShown: null, lastStepShownUi: null, lastGearSeen: null,
+    // v14
+    showMini: true, mini: null, miniCtx: null, miniStep: -1, miniSubTxt: '',
+    camSnap: true, smPos: null, smQuat: null,
+    cdT: 0, cdActive: false, lastCdNum: -1, lastTickHalf: -1, lastLogLen: -1,
+    deductT: 0, scorePulseT: 0
   };
   W.__exam = S;
 
@@ -31,40 +36,12 @@
     return Math.abs(deg) <= rate ? 0 : deg - Math.sign(deg) * rate;
   }
 
-  /* ───────────── 사운드 (간단한 엔진음) ───────────── */
-  function ensureAudio() {
-    if (S.audio) return;
-    try {
-      const AC = W.AudioContext || W.webkitAudioContext;
-      if (!AC) return;
-      const ctx = new AC();
-      const osc = ctx.createOscillator(); osc.type = 'sawtooth'; osc.frequency.value = 42;
-      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 260;
-      const gain = ctx.createGain(); gain.gain.value = 0;
-      osc.connect(lp); lp.connect(gain); gain.connect(ctx.destination);
-      osc.start();
-      S.audio = { ctx, osc, gain, lp };
-    } catch (e) { S.audio = null; }
-  }
-  function blip(freq, dur, type) {
-    if (!S.sound || !S.audio) return;
-    try {
-      const { ctx } = S.audio;
-      const o = ctx.createOscillator(), g = ctx.createGain();
-      o.type = type || 'square'; o.frequency.value = freq || 330;
-      g.gain.setValueAtTime(0.05, ctx.currentTime);
-      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + (dur || 0.12));
-      o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + (dur || 0.12) + 0.02);
-    } catch (e) { }
-  }
-  function updateAudio(speed, active) {
-    if (!S.audio) return;
-    const g = (S.sound && active) ? Math.min(0.05, 0.012 + Math.abs(speed) * 0.006) : 0;
-    try {
-      S.audio.gain.gain.setTargetAtTime(g, S.audio.ctx.currentTime, 0.08);
-      S.audio.osc.frequency.setTargetAtTime(36 + Math.abs(speed) * 9, S.audio.ctx.currentTime, 0.08);
-      if (S.audio.ctx.state === 'suspended') S.audio.ctx.resume();
-    } catch (e) { }
+  /* ───────────── 사운드 (v14: EX.Audio Web Audio 엔진) ───────────── */
+  function ensureAudio() { if (EX.Audio) EX.Audio.unlock(); }
+  function blip(freq, dur, type, vol, slideTo) { if (EX.Audio) EX.Audio.tone(freq || 330, dur || 0.1, type || 'square', vol == null ? 0.09 : vol, slideTo, 0); }
+  function updateAudio(speed, active, throttle) {
+    if (!EX.Audio) return;
+    EX.Audio.updateEngine(speed, throttle, S.sim ? S.sim.spec.vmax : 16);
   }
 
   /* ───────────── 종목 로드 ───────────── */
@@ -79,6 +56,7 @@
       });
     }
     S.world = null; S.vehicle = null; S.towObj = null;
+    S.mini = null;
   }
 
   function loadLicense(id) {
@@ -91,17 +69,26 @@
     if (course.spec.towed) { S.towObj = EX.buildTowedCar(); S.world.scene.add(S.towObj.root); }
     else if (course.spec.trailer) { S.towObj = EX.buildTrailer(); S.world.scene.add(S.towObj.root); }
     S.sim = EX.createSim(course);
-    S.sim.onToast = (txt, ok) => toast(txt, ok ? 'ok' : 'bad');
-    S.sim.onDeduct = () => blip(200, 0.16, 'square');
+    S.sim.onToast = (txt, ok, entry) => { toast(txt, ok ? 'ok' : 'bad'); };
+    S.sim.onDeduct = (pts, entry) => { if (EX.Audio) EX.Audio.deduct(); flashDeduct(pts, entry); S.scorePulseT = 0.7; };
     S.sim.onFinish = () => showFinish();
-    S.sim.onSudden = () => { toast('돌발! 즉시 정지하세요', 'bad'); blip(880, 0.25, 'sawtooth'); };
-    S.sim.onReset = () => { S.rollDist = 0; clearTrail(); };
+    S.sim.onSudden = () => { toast('돌발! 즉시 정지하세요', 'bad'); if (EX.Audio) EX.Audio.sudden(); };
+    S.sim.onReset = () => { S.rollDist = 0; clearTrail(); S.lastLogLen = -1; renderLedger(); };
+    S.sim.onStopHit = (sdef) => { if (EX.Audio) EX.Audio.stopBeep(); toast('✓ ' + sdef.label, 'ok'); };
+    S.sim.onLineHit = (info) => { if (S.world && S.world.flashSensors) S.world.flashSensors(info); };
+    S.sim.onStep = (idx) => {
+      const st = S.course.steps[idx];
+      if (st) { toast('통과 → ' + st.n + '. ' + st.name, 'ok'); if (EX.Audio) EX.Audio.stepDone(); }
+    };
     S.traj = null; S.trajT = 0; S.trajPlaying = true; S.trajSpeed = 1;
     S.lastStepShown = -1; S.lastScore = -1; S.firstDrive = false;
     S.showHint = (S.mode === 'drive');
     S.rollDist = 0; S.prevV = 0;
+    S.lastLogLen = -1; S.lastTickHalf = -1; S.scorePulseT = 0;
+    S.camSnap = true; S.miniStep = -1;
     resetDriveCtl();
     S.camYaw = 0; S.camPitch = 0; S.zoom = 1; updateViewState();
+    syncCamButtons();
     const dg = $('dGears'); if (dg) dg.classList.toggle('no-steps', course.spec.trans !== 'manual');
     clearTrail();
     // UI 메타
@@ -109,13 +96,17 @@
     document.title = course.name + ' 기능시험 3D — 3D 운전면허 기능시험';
     $('licSel').value = id;
     $('scLimit').textContent = U.fmtTime(course.totalTime);
-    buildBadges(); buildMapCard(); buildPills(course.steps.length);
+    if ($('scPass')) $('scPass').textContent = '합격 기준 ' + course.pass + '점';
+    buildBadges(); buildMapCard(); buildPills(course.steps.length); buildMiniStatic(); renderLedger();
     $('finish').hidden = true; $('sudden').hidden = true;
     updateModeButtons();
     layoutPips(true);
     if (S.mode === 'auto' || S.mode === 'map') ensureTraj();
     if (S.mode === 'auto') S.trajT = 0;
     S.prevV = 0;
+    const qs = new URLSearchParams(W.location.search);
+    if (S.mode === 'drive' && qs.get('countdown') !== '0') startCountdown(3);
+    else cancelCountdown(false);
     requestAnimationFrame(() => { $('loading').hidden = true; S.ready = true; });
   }
 
@@ -127,8 +118,9 @@
   }
 
   /* ───────────── 운전 조작 상태 (핸들 · 기어 · 등화 · 페달) ───────────── */
-  function driveInput() { // 첫 조작 → 키 힌트 배지 페이드
+  function driveInput() { // 첫 조작 → 키 힌트 배지 페이드 + 카운트다운 즉시 스킵
     if (S.showHint) { S.showHint = false; $('hint').classList.remove('show'); }
+    if (S.cdActive) cancelCountdown(false);
   }
   function resetDriveCtl() {
     S.wheelDeg = 0; S.wheelLatch = false; S.wheelDragging = false; S.wheelPtr = null;
@@ -156,7 +148,7 @@
   }
   function honk() {
     ensureAudio();
-    blip(430, 0.16, 'square'); setTimeout(() => blip(430, 0.24, 'square'), 170);
+    if (EX.Audio) EX.Audio.horn();
   }
   function centerWheel() {
     S.wheelDeg = 0; S.wheelLatch = false;
@@ -206,6 +198,8 @@
       driveHintShow();
     }
     if (mode !== 'drive' && S.vehicle) { S.vehicle.setSignal(false, false, false, false); S.vehicle.setReverse(false); }
+    if (mode !== 'drive' && EX.Audio) EX.Audio.updateEngine(0, false, 16);
+    S.camSnap = true;
     if (mode === 'map') { ensureTraj(); }
     $('sudden').hidden = true;
     layoutPips(true);
@@ -282,7 +276,181 @@
     setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 2800);
   }
 
-  /* ───────────── HUD DOM ───────────── */
+  /* ───────────── 감점 플로팅 팝업 · 점수 원장 (v14) ───────────── */
+  let deductTimer = 0;
+  function flashDeduct(pts, entry) {
+    const pop = $('deductPop');
+    if (!pop) return;
+    $('deductPts').textContent = '−' + pts + '점';
+    $('deductTxt').textContent = (entry && entry.code) || '';
+    pop.hidden = false;
+    pop.classList.remove('show'); void pop.offsetWidth; pop.classList.add('show');
+    clearTimeout(deductTimer);
+    deductTimer = setTimeout(() => { pop.hidden = true; pop.classList.remove('show'); }, 1500);
+  }
+  function renderLedger() {
+    const box = $('scLedger'); if (!box) return;
+    const sim = S.sim; if (!sim) { box.innerHTML = ''; return; }
+    const log = sim.log || [];
+    if (!log.length) {
+      box.innerHTML = '<div class="sc-led none"><span>감점 없음</span><i>100점 유지</i></div>';
+      return;
+    }
+    const last = log.slice(-3).reverse();
+    box.innerHTML = last.map(l =>
+      '<div class="sc-led"><b>−' + l.pts + '</b><span>' + (l.code || l.name) + '</span><i>' + U.fmtTime(l.t) + '</i></div>'
+    ).join('');
+  }
+
+  /* ───────────── 시험 시작 카운트다운 (입력 차단 없음 · 첫 조작 즉시 스킵) ───────────── */
+  let cdEndTimer = 0;
+  function startCountdown(sec) {
+    const el = $('countdown'); if (!el) return;
+    S.cdT = sec || 3; S.cdActive = true; S.lastCdNum = -1;
+    el.hidden = false; el.classList.remove('go');
+    $('cdNum').textContent = String(Math.ceil(S.cdT));
+    clearTimeout(cdEndTimer);
+  }
+  function cancelCountdown(grant) {
+    const el = $('countdown');
+    if (el) { el.hidden = true; el.classList.remove('go'); }
+    if (S.cdActive) {
+      S.cdActive = false; S.cdT = 0;
+      if (grant) { toast('시험 시작!', 'ok'); if (EX.Audio && EX.Audio.unlocked) EX.Audio.chimeStart(); }
+    } else if (el) el.hidden = true;
+  }
+  function stepCountdown(dt) {
+    if (!S.cdActive) return;
+    S.cdT -= dt;
+    const el = $('countdown'); if (!el) { S.cdActive = false; return; }
+    if (S.cdT <= -0.55) {
+      S.cdActive = false; el.hidden = true; el.classList.remove('go');
+      toast('시험 시작!', 'ok');
+      if (EX.Audio && EX.Audio.unlocked) { EX.Audio.chimeStart(); EX.Audio.speak('시험을 시작합니다'); }
+      return;
+    }
+    const num = Math.max(1, Math.ceil(S.cdT));
+    if (S.cdT <= 0) {
+      if (S.lastCdNum !== 0) { S.lastCdNum = 0; $('cdNum').textContent = '출발'; el.classList.add('go'); }
+      return;
+    }
+    if (num !== S.lastCdNum) {
+      S.lastCdNum = num; $('cdNum').textContent = String(num);
+      el.classList.remove('tick'); void el.offsetWidth; el.classList.add('tick');
+      if (EX.Audio && EX.Audio.unlocked) EX.Audio.tone(440, 0.09, 'sine', 0.1, null, 0);
+    }
+  }
+  function skipCountdown() { if (S.cdActive) cancelCountdown(false); }
+
+  /* ───────────── 카메라 모드 버튼 동기화 (후방 추격/운전석/탑뷰/자유) ───────────── */
+  function syncCamButtons() {
+    document.querySelectorAll('#camBar button').forEach(b => b.classList.toggle('on', b.dataset.cam === S.camMode));
+    document.querySelectorAll('#views button').forEach(x => x.classList.toggle('on', x.dataset.cam === S.camMode));
+  }
+
+  /* ───────────── 코스 진행 미니맵 (캔버스 레이더, v14) ───────────── */
+  function buildMiniStatic() {
+    if (!S.course) return;
+    const P = S.course.P, c = S.course;
+    const SZ = 320, PAD = 16;
+    const cv = document.createElement('canvas'); cv.width = SZ; cv.height = SZ;
+    const g = cv.getContext('2d');
+    // 경로 + 베이 경계
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let i = 0; i < P.N.length; i += 4) {
+      const p = P.N[i], hw = c.halfWAt(p.s) + 1.2;
+      const la = P.pt(p.s, -hw), lb = P.pt(p.s, hw);
+      for (const q of [la, lb]) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); z0 = Math.min(z0, q.z); z1 = Math.max(z1, q.z); }
+    }
+    if (c.zones) for (const z of c.zones) {
+      if (z.kind === 'flare' || z.invisible) continue;
+      for (const ss of [z.s0, z.s1]) for (const ll of [z.lat0, z.lat1]) { const p = P.pt(ss, ll); x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); }
+    }
+    const k = Math.min((SZ - PAD * 2) / Math.max(1, x1 - x0), (SZ - PAD * 2) / Math.max(1, z1 - z0));
+    const ox = PAD + ((SZ - PAD * 2) - (x1 - x0) * k) / 2 - x0 * k;
+    const oz = PAD + ((SZ - PAD * 2) - (z1 - z0) * k) / 2 - z0 * k;
+    const w2c = (x, z) => [x * k + ox, z * k + oz];
+    g.clearRect(0, 0, SZ, SZ);
+    // 1) 도로 회색 띠
+    g.beginPath();
+    let first = true;
+    for (let s = 0; s <= P.L + 0.01; s += 0.8) {
+      const p = P.pt(Math.min(P.L, s), -c.halfWAt(Math.min(P.L, s)));
+      const q = w2c(p.x, p.z);
+      if (first) { g.moveTo(q[0], q[1]); first = false; } else g.lineTo(q[0], q[1]);
+    }
+    for (let s = P.L; s >= 0; s -= 0.8) {
+      const p = P.pt(s, c.halfWAt(s));
+      const q = w2c(p.x, p.z); g.lineTo(q[0], q[1]);
+    }
+    g.closePath(); g.fillStyle = 'rgba(122,134,148,.92)'; g.fill();
+    // 베이/여유 공간
+    if (c.zones) for (const z of c.zones) {
+      if (z.kind === 'flare' || z.invisible || z.allow === false) continue;
+      const pts = [P.pt(z.s0, z.lat0), P.pt(z.s1, z.lat0), P.pt(z.s1, z.lat1), P.pt(z.s0, z.lat1)];
+      g.beginPath();
+      pts.forEach((p, i) => { const q = w2c(p.x, p.z); if (i === 0) g.moveTo(q[0], q[1]); else g.lineTo(q[0], q[1]); });
+      g.closePath(); g.fillStyle = 'rgba(122,134,148,.92)'; g.fill();
+    }
+    // 2) 검지선 노란 경계선
+    g.strokeStyle = '#f2c41b'; g.lineWidth = 2;
+    for (const sd of [1, -1]) {
+      g.beginPath();
+      for (let s = 0; s <= P.L + 0.01; s += 0.8) {
+        const p = P.pt(Math.min(P.L, s), sd * c.halfWAt(Math.min(P.L, s)));
+        const q = w2c(p.x, p.z);
+        if (s === 0) g.moveTo(q[0], q[1]); else g.lineTo(q[0], q[1]);
+      }
+      g.stroke();
+    }
+    // 3) 출발·종료 표시
+    const mkPoint = (s, col) => { const p = P.pt(s, 0); const q = w2c(p.x, p.z); g.fillStyle = col; g.beginPath(); g.arc(q[0], q[1], 3.2, 0, Math.PI * 2); g.fill(); };
+    mkPoint(1.0, '#39d98a');
+    if (c.finishLine != null) mkPoint(c.finishLine, '#ff6b5e');
+    else if (c.A != null) mkPoint(c.A, '#ff6b5e');
+    S.mini = { cv, w2c, k };
+    S.miniCtx = $('miniMap') ? $('miniMap').getContext('2d') : null;
+  }
+  function drawMiniMap(pose) {
+    const cvs = $('miniMap');
+    if (!cvs || !S.mini || !S.miniCtx) return;
+    if (!S.showMini || S.mode === 'map') return;
+    const g = S.miniCtx, SZ = cvs.width, w2c = S.mini.w2c, c = S.course;
+    g.clearRect(0, 0, SZ, SZ);
+    g.drawImage(S.mini.cv, 0, 0);
+    const stepIdx = U.clamp(pose.stepIdx, 0, c.steps.length - 1);
+    const step = c.steps[stepIdx];
+    // 현재 단계 경로 강조 (파란 선)
+    g.strokeStyle = 'rgba(74,158,255,.85)'; g.lineWidth = 3.2; g.lineCap = 'round';
+    g.beginPath();
+    const sA = Math.max(0, Math.min(step.s0, step.s1)), sB = Math.min(c.len, Math.max(step.s0, step.s1));
+    let started = false;
+    for (let s = sA; s <= sB + 0.01; s += Math.max(0.8, (sB - sA) / 60)) {
+      const p = c.P.pt(Math.min(sB, s), 0); const q = w2c(p.x, p.z);
+      if (!started) { g.moveTo(q[0], q[1]); started = true; } else g.lineTo(q[0], q[1]);
+    }
+    g.stroke();
+    // 다음 목표 지점 비콘 (불규칙 점멸 링 + 화살표)
+    const tgtS = U.clamp(step.s1, 0, c.len);
+    const tp = c.P.pt(tgtS, 0), tq = w2c(tp.x, tp.z);
+    const ph = (S.time * 1.6) % 1;
+    g.strokeStyle = 'rgba(255,190,40,' + (1 - ph) + ')'; g.lineWidth = 2.2;
+    g.beginPath(); g.arc(tq[0], tq[1], 4 + ph * 9, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = '#ffbe28'; g.beginPath(); g.arc(tq[0], tq[1], 3.4, 0, Math.PI * 2); g.fill();
+    // 차량 위치·헤딩 화살표
+    const vp = w2c(pose.x, pose.z);
+    g.save(); g.translate(vp[0], vp[1]); g.rotate(pose.h);
+    g.fillStyle = '#ffffff'; g.strokeStyle = '#0e1a2c'; g.lineWidth = 1.6;
+    g.beginPath(); g.moveTo(9, 0); g.lineTo(-6, 5.4); g.lineTo(-3.2, 0); g.lineTo(-6, -5.4); g.closePath(); g.fill(); g.stroke();
+    g.restore();
+    // 미니맵 하단 정보
+    const locNow = c.P.locate(pose.x, pose.z, null);
+    const remain = Math.round(Math.abs(tgtS - locNow.s));
+    const stEl = $('miniStep'), sbEl = $('miniSub');
+    if (stEl && S.miniStep !== stepIdx) { S.miniStep = stepIdx; stEl.textContent = step.n + '. ' + step.name; }
+    if (sbEl) { const txt = '목표까지 ' + remain + 'm · 진행 ' + (stepIdx + 1) + '/' + c.steps.length; if (S.miniSubTxt !== txt) { S.miniSubTxt = txt; sbEl.textContent = txt; } }
+  }
+
   function buildBadges() {
     const box = $('scBadges'); box.innerHTML = '';
     for (const b of S.course.badges) {
@@ -347,6 +515,13 @@
       }
       $('scScore').textContent = String(score);
       $('scTime').textContent = U.fmtTime(tElapsed);
+      const scCard = $('scoreCard');
+      if (scCard) {
+        scCard.classList.toggle('below', score < course.pass);
+        scCard.classList.toggle('pulse', S.scorePulseT > 0);
+      }
+      const logLen = (S.mode === 'auto' || S.mode === 'map') ? 0 : S.sim.log.length;
+      if (S.lastLogLen !== logLen) { S.lastLogLen = logLen; renderLedger(); }
       document.querySelectorAll('#scBadges .badge').forEach(el => {
         const k = el.dataset.k;
         const t = badges[k];
@@ -402,24 +577,29 @@
     }
   }
 
-  /* ───────────── 종료 모달 ───────────── */
+  /* ───────────── 종료 모달 (v14: 합격 배지 · 메타 · 감점 내역 · 다음 종목) ───────────── */
   function showFinish() {
     const sim = S.sim, c = S.course;
     const pass = sim.score >= c.pass && !sim.dq;
     $('finScore').textContent = String(sim.score);
     $('finTitle').textContent = c.name + ' 기능시험 종료';
+    const badge = $('finBadge');
+    if (badge) { badge.textContent = pass ? '합격' : '불합격'; badge.className = 'fin-badge ' + (pass ? 'pass' : 'fail'); }
+    if ($('finMeta')) $('finMeta').textContent = '합격 기준 ' + c.pass + '점 · 소요 시간 ' + U.fmtClock(sim.t) + ' / 지정 ' + U.fmtClock(c.totalTime) + ' · 감점 ' + sim.log.length + '건';
     const msg = $('finMsg');
     msg.className = 'fin-msg ' + (pass ? 'pass' : 'fail');
-    msg.textContent = pass ? ('합격! (' + c.pass + '점 이상 · ' + U.fmtClock(sim.t) + ')' + (sim.dq ? ' — 다만 실격 사유가 있습니다' : '')) : ('불합격 — ' + (sim.dq ? '실격: ' + sim.dqReason : c.pass + '점 미만'));
+    msg.textContent = pass ? ('합격입니다! — ' + c.pass + '점 이상 달성') : ('불합격 — ' + (sim.dq ? '실격: ' + sim.dqReason : c.pass + '점 미만 (' + (c.pass - sim.score) + '점 부족)'));
     const ul = $('finLog'); ul.innerHTML = '';
-    if (!sim.log.length) { const li = document.createElement('li'); li.innerHTML = '<span>감점 없음 — 완벽한 주행입니다!</span>'; ul.appendChild(li); }
+    if (!sim.log.length) { const li = document.createElement('li'); li.innerHTML = '<span>감점 없음 — 완벽한 주행입니다!</span><b>−0</b>'; ul.appendChild(li); }
     for (const l of sim.log) {
       const li = document.createElement('li');
-      li.innerHTML = '<span>' + U.fmtTime(l.t) + ' · ' + l.name + '</span><b>−' + l.pts + '</b>';
+      const code = l.code || l.name;
+      const detail = (l.name && l.name !== code) ? '<small> ' + l.name + '</small>' : '';
+      li.innerHTML = '<span>' + U.fmtTime(l.t) + ' · ' + code + detail + '</span><b>−' + l.pts + '</b>';
       ul.appendChild(li);
     }
     $('finish').hidden = false;
-    blip(pass ? 660 : 180, 0.35, pass ? 'triangle' : 'sawtooth');
+    if (EX.Audio) { if (EX.Audio.unlocked) { pass ? EX.Audio.pass() : EX.Audio.fail(); EX.Audio.speak(pass ? '합격입니다' : '아쉽습니다. 다시 도전하세요'); } }
   }
 
   /* ───────────── 자동 시연 재생 ───────────── */
@@ -578,6 +758,16 @@
       }
     }
     camera.updateProjectionMatrix();
+    // v14: 부드러운 카메라 추적·전환 (시점 전환 시 스무스 보간)
+    if (!S.smPos) { S.smPos = new THREE.Vector3(); S.smQuat = new THREE.Quaternion(); S.camSnap = true; }
+    if (S.camSnap) { S.camSnap = false; S.smPos.copy(camera.position); S.smQuat.copy(camera.quaternion); }
+    else {
+      const kk = 1 - Math.exp(-(S.camMode === 'driver' || S.camMode === 'door' ? 26 : 12) * Math.max(0.001, Math.min(0.05, dt)));
+      S.smPos.lerp(camera.position, kk);
+      S.smQuat.slerp(camera.quaternion, kk);
+      camera.position.copy(S.smPos);
+      camera.quaternion.copy(S.smQuat);
+    }
   }
 
   function updateMirrorCams(pose) {
@@ -648,6 +838,8 @@
     let dt = Math.min(0.05, lastT ? now - lastT : 0.016);
     lastT = now;
     S.time += dt; frameN++;
+    stepCountdown(dt);
+    if (S.scorePulseT > 0) S.scorePulseT = Math.max(0, S.scorePulseT - dt);
     const sim = S.sim, spec = sim.spec;
     let pose;
 
@@ -678,6 +870,7 @@
       const cap = (sim.spec.trans === 'manual' && S.stepSel > 0) ? [0, 18, 38, 999][S.stepSel] / 3.6 : 0;
       const input = { fwd: gas, rev: brk, steer: steerIn, hand, cap };
       EX.stepManual(sim, dt, input);
+      if (gas || brk || left || right || S.wheelDragging) skipCountdown();
       const st = sim.st;
       const y = sim.P.y(sim.sC);
       const pitch = Math.atan2(sim.P.y(Math.min(sim.P.L, sim.sC + 0.6)) - sim.P.y(Math.max(0, sim.sC - 0.6)), 1.2);
@@ -692,7 +885,13 @@
       $('pedGas').classList.toggle('down', gas);
       $('pedBrake').classList.toggle('down', brk || hand);
       updateWheelUI(false);
-      updateAudio(st.v, true);
+      updateAudio(st.v, true, gas);
+      // 깜빡이·비상등 틱톡 (1초 주기, 좌/우 위상 교대)
+      const blinkOn = S.hazard || S.blink !== 0 || hazardOn;
+      if (blinkOn) {
+        const half = Math.floor(S.time * 2);
+        if (half !== S.lastTickHalf) { S.lastTickHalf = half; if (EX.Audio && EX.Audio.unlocked && S.sound) EX.Audio.blinkerTick(half % 2 === 0); }
+      } else S.lastTickHalf = -1;
       S.prevV = st.v;
     } else { // map
       if (S.traj) {
@@ -714,8 +913,9 @@
         if (d > 0.42) { S.trailLastX = pose.x; S.trailLastZ = pose.z; dropTrail(pose); }
       }
     }
-    // 해 그림자 추적
+    // 해 그림자 추적 · 환경 애니메이션 (검지선 센서 점멸·철길 경광등)
     S.world.updateSun(pose.x, pose.z);
+    if (S.world.tick) S.world.tick(dt);
     // 가이드 경로 표시
     if (S.world.guideGroup) S.world.guideGroup.visible = S.showGuide;
 
@@ -729,6 +929,7 @@
     camera.updateProjectionMatrix();
 
     if (frameN % 30 === 0) layoutPips(false);
+    if (frameN % 2 === 0) drawMiniMap(pose);
     updateHUD(pose, now);
     renderAll();
   }
@@ -773,15 +974,26 @@
     });
     $('tgSound').addEventListener('click', () => {
       S.sound = !S.sound; ensureAudio();
+      if (EX.Audio) EX.Audio.setEnabled(S.sound);
       $('tgSound').classList.toggle('on', S.sound);
-      $('tgSound').textContent = S.sound ? '소리 끄기' : '소리 켜기';
+      $('tgSound').setAttribute('aria-pressed', String(S.sound));
+      $('tgSound').textContent = S.sound ? '🔊 소리' : '🔇 꺼짐';
+      $('tgSound').setAttribute('aria-label', S.sound ? '소리 켜짐' : '소리 꺼짐');
+    });
+    const tgMapEl = $('tgMap');
+    if (tgMapEl) tgMapEl.addEventListener('click', () => {
+      S.showMini = !S.showMini;
+      tgMapEl.classList.toggle('on', S.showMini);
+      tgMapEl.setAttribute('aria-pressed', String(S.showMini));
+      document.body.classList.toggle('mini-hide', !S.showMini);
     });
     $('btnRestart').addEventListener('click', restart);
     function restart() {
       $('finish').hidden = true;
+      cancelCountdown(false);
       if (S.mode === 'auto' || S.mode === 'map') { S.trajT = 0; S.trajPlaying = true; updatePlayBtn(); }
       if (S.mode === 'drive') { S.sim.reset(); resetDriveCtl(); if (!S.firstDrive) { S.firstDrive = true; S.showHint = true; } }
-      clearTrail(); S.rollDist = 0; S.prevV = 0;
+      clearTrail(); S.rollDist = 0; S.prevV = 0; S.scorePulseT = 0; S.camSnap = true;
       if (S.mode === 'auto') S.trajPlaying = true;
     }
     $('btnRestart').addEventListener('click', restart);
@@ -805,17 +1017,29 @@
     document.querySelectorAll('#views button').forEach(b => b.addEventListener('click', () => {
       const same = S.camMode === b.dataset.cam;
       S.camMode = b.dataset.cam;
-      document.querySelectorAll('#views button').forEach(x => x.classList.toggle('on', x === b));
       if (S.camMode === 'orbit' && !same) { S.orbitAz = 2.38; S.orbitEl = 0.42; }
       S.camYaw = 0; S.camPitch = 0;
       if (same) S.zoom = 1;
+      syncCamButtons();
+      updateViewState();
+    }));
+    // v14: 핵심 카메라 모드 버튼 (후방 추격 · 운전석 1인칭 · 위에서 보기 · 자유 시점)
+    document.querySelectorAll('#camBar button').forEach(b => b.addEventListener('click', () => {
+      ensureAudio();
+      const same = S.camMode === b.dataset.cam;
+      S.camMode = b.dataset.cam;
+      if (S.camMode === 'orbit' && !same) { S.orbitAz = 2.38; S.orbitEl = 0.42; }
+      S.camYaw = 0; S.camPitch = 0;
+      if (same) S.zoom = 1;
+      syncCamButtons();
       updateViewState();
     }));
     $('zIn').addEventListener('click', () => { S.zoom = U.clamp(S.zoom * 0.86, 0.4, 2.4); updateViewState(); });
     $('zOut').addEventListener('click', () => { S.zoom = U.clamp(S.zoom * 1.16, 0.4, 2.4); updateViewState(); });
     $('zReset').addEventListener('click', () => {
       S.zoom = 1; S.orbitAz = 2.38; S.orbitEl = 0.42; S.camYaw = 0; S.camPitch = 0;
-      S.camMode = 'diag'; document.querySelectorAll('#views button').forEach(x => x.classList.toggle('on', x.dataset.cam === 'diag'));
+      S.camMode = 'diag'; syncCamButtons();
+      S.camSnap = true;
       updateViewState();
     });
 
@@ -944,7 +1168,7 @@
     };
     canvas.addEventListener('pointerdown', e => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
-      e.preventDefault(); ensureAudio();
+      e.preventDefault(); ensureAudio(); if (S.cdActive) cancelCountdown(false);
       S.camPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
       try { canvas.setPointerCapture(e.pointerId); } catch (_) { }
       if (S.camPtrs.size === 1) { S.camDragId = e.pointerId; S.dragX = e.clientX; S.dragY = e.clientY; S.dragging = true; S.camMoved = 0; }
@@ -984,7 +1208,14 @@
     canvas.addEventListener('contextmenu', e => e.preventDefault());
 
     // 종료 모달
-    $('finRetry').addEventListener('click', () => { $('finish').hidden = true; if (S.mode !== 'drive') setMode('drive'); S.sim.reset(); resetDriveCtl(); });
+    $('finRetry').addEventListener('click', () => { $('finish').hidden = true; if (S.mode !== 'drive') setMode('drive'); S.sim.reset(); resetDriveCtl(); S.camSnap = true; });
+    const finNextEl = $('finNext');
+    if (finNextEl) finNextEl.addEventListener('click', () => {
+      $('finish').hidden = true;
+      const i = EX.LIC_ORDER.indexOf(S.licId);
+      const nid = EX.LIC_ORDER[(i + 1) % EX.LIC_ORDER.length];
+      loadLicense(nid);
+    });
     $('finAuto').addEventListener('click', () => { $('finish').hidden = true; if (S.mode !== 'auto') { S.mode = ''; setMode('auto'); } else { S.trajT = 0; S.trajPlaying = true; } });
     $('finClose').addEventListener('click', () => { $('finish').hidden = true; S.sim.reset(); resetDriveCtl(); });
 
@@ -1026,6 +1257,9 @@
       S.camMode = q.get('cam');
       document.querySelectorAll('#views button').forEach(x => x.classList.toggle('on', x.dataset.cam === S.camMode));
     }
+    if (q.get('map') === '0') { S.showMini = false; document.body.classList.add('mini-hide'); if ($('tgMap')) { $('tgMap').classList.remove('on'); $('tgMap').setAttribute('aria-pressed', 'false'); } }
+    if (EX.Audio) EX.Audio.enabled = S.sound;
+    syncCamButtons();
     loadLicense(lic);
     updatePlayBtn();
     document.body.classList.remove('mode-auto', 'mode-drive', 'mode-map');
@@ -1035,12 +1269,13 @@
   }
 
   EX.app = {
-    setMode, loadLicense, ensureTraj, setGear, centerWheel, resetDriveCtl,
-    seek(t) { ensureTraj(); S.trajT = U.clamp(t, 0, S.traj.duration); S.lastStepShown = -1; S.lastHud = 0; },
-    setCam(c) { S.camMode = c; S.camYaw = 0; S.camPitch = 0; document.querySelectorAll('#views button').forEach(x => x.classList.toggle('on', x.dataset.cam === S.camMode)); updateViewState(); },
-    resetView() { S.zoom = 1; S.orbitAz = 2.38; S.orbitEl = 0.42; S.camYaw = 0; S.camPitch = 0; S.camMode = 'diag'; document.querySelectorAll('#views button').forEach(x => x.classList.toggle('on', x.dataset.cam === 'diag')); updateViewState(); },
+    setMode, loadLicense, ensureTraj, setGear, centerWheel, resetDriveCtl, skipCountdown: skipCountdown,
+    seek(t) { ensureTraj(); S.trajT = U.clamp(t, 0, S.traj.duration); S.lastStepShown = -1; S.lastHud = 0; S.camSnap = true; },
+    setCam(c) { S.camMode = c; S.camYaw = 0; S.camPitch = 0; S.camSnap = true; syncCamButtons(); updateViewState(); },
+    resetView() { S.zoom = 1; S.orbitAz = 2.38; S.orbitEl = 0.42; S.camYaw = 0; S.camPitch = 0; S.camMode = 'diag'; S.camSnap = true; syncCamButtons(); updateViewState(); },
     restartAuto() { S.trajT = 0; S.trajPlaying = true; updatePlayBtn(); },
-    pauseAuto() { S.trajPlaying = false; updatePlayBtn(); }
+    pauseAuto() { S.trajPlaying = false; updatePlayBtn(); },
+    toggleMini() { const el = $('tgMap'); if (el) el.click(); }
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();

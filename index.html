@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <title>3D 운전면허 기능시험 — 1종 대형 버스 · 6종목 풀버전</title>
-<meta name="description" content="GitHub Pages에서 바로 달리는 리얼 3D WebGL 운전면허 기능시험 시뮬레이터. 1종 대형(버스)·1종 보통·2종 보통 오토·특수 구난차·2종 소형·1종 대형견인 6종목 코스, 직접 운전(회전 핸들·엑셀/브레이크 멀티터치·P/R/N/D 기어·깜빡이·비상등·클락션·키보드), 5면 바퀴 거울, 공식 단계 가이드, 자동 시연·재생 배속.">
+<meta name="description" content="GitHub Pages에서 바로 달리는 리얼 3D WebGL 운전면허 기능시험 시뮬레이터(v14). 1종 대형(버스)·1종 보통·2종 보통 오토·특수 구난차·2종 소형·1종 대형견인 6종목 코스, 별표 23 노면표시·교통표지·검지선 센서블록·4색 신호등·철길건널목·경사로 방호벽, 직접 운전(회전 핸들·엑셀/브레이크 멀티터치·P/R/N/D 기어·깜빡이·비상등·클락션·키보드), 5면 바퀴 거울, 실시간 감점 점수판·코스 미니맵·4종 카메라 모드, Web Audio 사운드, 공식 단계 가이드, 자동 시연·재생 배속.">
 <meta name="theme-color" content="#0e1a2c">
 <link rel="canonical" href="https://555555788888.github.io/driving-exam-3d/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="3D 운전면허 기능시험">
 <meta property="og:title" content="3D 운전면허 기능시험 — 1종 대형 버스 풀버전">
-<meta property="og:description" content="리얼 3D WebGL 기능시험 시뮬레이터. 6종목 코스 · 5면 바퀴 거울 · 공식 가이드 배너 · 자동 시연 1×/2×/4× · 실제 바퀴 접지면 검지선 채점.">
+<meta property="og:description" content="리얼 3D WebGL 기능시험 시뮬레이터 v14. 6종목 코스 · 별표 23 노면표시·표지·센서블록·신호등 · 실시간 감점 점수판 · 코스 미니맵 · 4종 카메라 모드 · 5면 바퀴 거울 · 자동 시연 1×/2×/4× · 실제 바퀴 접지면 검지선 채점.">
 <meta property="og:url" content="https://555555788888.github.io/driving-exam-3d/">
 <meta property="og:image" content="https://555555788888.github.io/driving-exam-3d/og-image.png">
 <meta property="og:image:width" content="1200">
@@ -20,7 +20,7 @@
 <meta name="twitter:description" content="리얼 3D WebGL 기능시험 시뮬레이터. 6종목 코스 · 5면 바퀴 거울 · 자동 시연 · 실제 바퀴 접지면 채점.">
 <meta name="twitter:image" content="https://555555788888.github.io/driving-exam-3d/og-image.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230e1a2c'/%3E%3Crect x='8' y='22' width='48' height='24' rx='6' fill='%23f2c21b'/%3E%3Crect x='8' y='22' width='48' height='10' rx='5' fill='%231e6b3a'/%3E%3Ccircle cx='20' cy='47' r='7' fill='%23fff'/%3E%3Ccircle cx='44' cy='47' r='7' fill='%23fff'/%3E%3Ccircle cx='20' cy='47' r='3' fill='%23111'/%3E%3Ccircle cx='44' cy='47' r='3' fill='%23111'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="css/style.css?v=13">
+<link rel="stylesheet" href="css/style.css?v=14">
 </head>
 <body>
 <div id="app">
@@ -40,7 +40,8 @@
       <button id="tgGuide" class="tg on" aria-pressed="true">권장 경로</button>
       <button id="tgMirror" class="tg on" aria-pressed="true">거울 숨기기</button>
       <button id="tgBanner" class="tg on" aria-pressed="true">안내 숨기기</button>
-      <button id="tgSound" class="tg on" aria-pressed="true">소리 끄기</button>
+      <button id="tgMap" class="tg on" aria-pressed="true" title="코스 미니맵 보이기/숨기기">미니맵</button>
+      <button id="tgSound" class="tg on" aria-pressed="true" title="사운드 켜기/끄기" aria-label="소리 켜짐">🔊 소리</button>
       <button id="tgCtl" class="tg on" aria-pressed="true" title="운전 조작계 숨기기/보이기">조작 숨기기</button>
       <button id="btnRestart" class="act">다시 시작</button>
     </div>
@@ -74,9 +75,31 @@
     <div class="score"><b id="scScore">100</b><span>점</span></div>
     <div class="time" id="scTime">0:00</div>
     <div class="limit">지정 시간 <span id="scLimit">10:00</span></div>
+    <div class="passline" id="scPass">합격 기준 80점</div>
     <div class="badges" id="scBadges"></div>
+    <div class="sc-ledger" id="scLedger"></div>
     <div id="dqBadge" hidden>실격 (연습 계속)</div>
   </div>
+
+  <!-- 코스 진행 미니맵 (캔버스 레이더) -->
+  <div id="miniWrap" aria-label="코스 진행 미니맵">
+    <canvas id="miniMap" width="320" height="320"></canvas>
+    <div id="miniInfo"><b id="miniStep">1. 출발 코스</b><span id="miniSub">다음 목표까지</span></div>
+  </div>
+
+  <!-- 카메라 모드 버튼 (후방 추격 · 운전석 1인칭 · 탑뷰 · 자유 시점) -->
+  <div id="camBar" role="group" aria-label="카메라 모드">
+    <button data-cam="rear" title="후방 추격"><span class="fl">후방 추격</span><span class="fs">추격</span></button>
+    <button data-cam="driver" title="운전석 1인칭"><span class="fl">운전석(1인칭)</span><span class="fs">1인칭</span></button>
+    <button data-cam="top" title="위에서 보기(탑뷰)"><span class="fl">위에서 보기(탑뷰)</span><span class="fs">탑뷰</span></button>
+    <button data-cam="orbit" title="자유 시점"><span class="fl">자유 시점</span><span class="fs">자유</span></button>
+  </div>
+
+  <!-- 감점 플로팅 팝업 -->
+  <div id="deductPop" hidden><b id="deductPts">−10</b><span id="deductTxt">검지선 접촉</span></div>
+
+  <!-- 시험 시작 카운트다운 (입력 차단 없음 · 터치/키 즉시 스킵) -->
+  <div id="countdown" hidden><span id="cdNum">3</span><small>시험 시작 준비</small></div>
 
   <!-- 입체 지도 모드 코스 안내 -->
   <aside id="mapCard">
@@ -208,11 +231,14 @@
   <div id="finish" hidden>
     <div class="fin-card">
       <h2 id="finTitle">시험 종료</h2>
+      <div id="finBadge" class="fin-badge pass">합격</div>
       <div class="fin-score"><b id="finScore">100</b><span>점</span></div>
+      <div id="finMeta" class="fin-meta"></div>
       <div id="finMsg" class="fin-msg"></div>
       <ul id="finLog"></ul>
       <div class="fin-btns">
         <button id="finRetry" class="primary">다시 도전</button>
+        <button id="finNext">다음 종목</button>
         <button id="finAuto">자동 시연 보기</button>
         <button id="finClose">계속 연습</button>
       </div>
@@ -223,12 +249,13 @@
 </div>
 
 <script src="vendor/three.min.js"></script>
-<script src="js/util.js?v=13"></script>
-<script src="js/textures.js?v=13"></script>
-<script src="js/courses.js?v=13"></script>
-<script src="js/vehicles.js?v=13"></script>
-<script src="js/world.js?v=13"></script>
-<script src="js/sim.js?v=13"></script>
-<script src="js/app.js?v=13"></script>
+<script src="js/util.js?v=14"></script>
+<script src="js/textures.js?v=14"></script>
+<script src="js/audio.js?v=14"></script>
+<script src="js/courses.js?v=14"></script>
+<script src="js/vehicles.js?v=14"></script>
+<script src="js/world.js?v=14"></script>
+<script src="js/sim.js?v=14"></script>
+<script src="js/app.js?v=14"></script>
 </body>
 </html>

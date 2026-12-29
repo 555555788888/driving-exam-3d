@@ -202,12 +202,13 @@
     return { hit: !!hit, maxEx, info: hit };
   };
 
-  EX.deduct = function (sim, pts, name) {
+  EX.deduct = function (sim, pts, name, code) {
     if (sim.finished) return;
     sim.score = Math.max(0, sim.score - pts);
-    sim.log.push({ t: sim.t, pts, name });
-    if (sim.onToast) sim.onToast('−' + pts + ' ' + name, false);
-    if (sim.onDeduct) sim.onDeduct(pts, name);
+    const entry = { t: sim.t, pts, name, code: code || name };
+    sim.log.push(entry);
+    if (sim.onToast) sim.onToast('−' + pts + ' ' + entry.code, false, entry);
+    if (sim.onDeduct) sim.onDeduct(pts, entry);
   };
   EX.setDQ = function (sim, reason) {
     if (sim.dq) return;
@@ -273,8 +274,9 @@
     sim.lineCd -= dt;
     const ct = EX.checkContact(course, sim);
     if (ct.hit && sim.lineCd <= 0) {
-      EX.deduct(sim, step.pen || 5, step.name + ' 검지선 접촉');
+      EX.deduct(sim, step.pen || 5, step.name + ' 검지선 접촉', '검지선 접촉');
       sim.lineCd = 2.4;
+      if (sim.onLineHit) sim.onLineHit(ct.info);
     }
     if (ct.maxEx > 1.15) EX.setDQ(sim, '차로 이탈');
     // 교통콘 접촉 (2종 소형 연속진로전환)
@@ -289,13 +291,13 @@
           for (const p of pts) if (Math.hypot(p[0] - cp.x, p[1] - cp.z) < 0.3) { hitCone = true; break; }
           if (hitCone) break;
         }
-        if (hitCone) { EX.deduct(sim, step.pen || 10, '교통콘 접촉'); sim.coneCd = 2.0; }
+        if (hitCone) { EX.deduct(sim, step.pen || 10, '연속진로전환 교통콘 접촉', '교통콘 접촉'); sim.coneCd = 2.0; }
       }
     }
 
     // 규칙: 출발 시간
     if (step.rule && step.rule.startWithin && !sim.started && !sim.startedPen && sim.t > step.rule.startWithin) {
-      sim.startedPen = true; EX.deduct(sim, 5, '출발 지연 (20초 초과)');
+      sim.startedPen = true; EX.deduct(sim, 5, '출발 지연 (20초 초과)', '출발 지연');
     }
     // 규칙: 정지 구역
     if (step.rule && step.rule.stops) {
@@ -305,7 +307,7 @@
         if (stopCondOK(sdef, sim)) {
           if (Math.abs(st.v) < 0.12) {
             sdef.holdT += dt;
-            if (sdef.holdT >= sdef.hold) sdef.hit = true;
+            if (sdef.holdT >= sdef.hold) { sdef.hit = true; if (sim.onStopHit) sim.onStopHit(sdef); }
           } else sdef.holdT = 0;
         } else sdef.holdT = 0;
       }
@@ -318,7 +320,7 @@
       if (su.armed && !su.stopped) {
         su.t += dt;
         if (Math.abs(st.v) < 0.12) { su.stopped = true; su.hold = 0; }
-        else if (su.t > sd.within) { su.failed = true; su.stopped = true; su.hold = 0; EX.deduct(sim, step.claim || 10, '돌발 급정지 미이행'); }
+        else if (su.t > sd.within) { su.failed = true; su.stopped = true; su.hold = 0; EX.deduct(sim, step.claim || 10, '돌발 급정지·비상점멸등 미이행', '돌발 급정지·비상등 미이행'); }
       }
       if (su.armed && su.stopped && !su.failed && !su.ok) { su.hold += dt; if (su.hold >= sd.hold) su.ok = true; }
     }
@@ -335,18 +337,24 @@
 
   EX.completeStep = function (sim) {
     const course = sim.course, step = course.steps[sim.stepIdx];
-    if (step.tl && sim.stepT > step.tl) EX.deduct(sim, step.pen || 5, step.name + ' 지정시간 초과');
+    if (step.tl && sim.stepT > step.tl) EX.deduct(sim, step.pen || 5, step.name + ' 지정시간 초과', '지정시간 초과');
     if (step.rule && step.rule.stops) {
       let arr = sim.stopState[sim.stepIdx];
       if (!arr) arr = prepStops(step);
-      for (const sdef of arr) if (!sdef.hit) EX.deduct(sim, step.claim || 5, sdef.label + ' 미이행');
+      for (const sdef of arr) if (!sdef.hit) {
+        let code;
+        if (sdef.label.indexOf('경사로') >= 0) code = '경사로 정지 미준수';
+        else if (sdef.label.indexOf('확인선') >= 0) code = sdef.label.replace(' 접촉', '') + ' 미접촉';
+        else code = sdef.label + ' 미이행';
+        EX.deduct(sim, step.claim || 5, sdef.label + ' 미이행', code);
+      }
     }
     if (step.rule && step.rule.sudden) {
       const su = sim.sudden;
-      if (!su || !su.ok) EX.deduct(sim, step.claim || 10, '돌발 급정지 미이행');
+      if (!su || !su.ok) EX.deduct(sim, step.claim || 10, '돌발 급정지·비상점멸등 미이행', '돌발 급정지·비상등 미이행');
     }
     if (step.rule && step.rule.minSpeed && sim.stepMaxV < step.rule.minSpeed) {
-      EX.deduct(sim, step.pen || 5, step.name + ' 최저 속도 미달 (' + step.rule.minSpeed + 'km/h 이상)');
+      EX.deduct(sim, step.pen || 5, step.name + ' 최저 속도 미달 (' + step.rule.minSpeed + 'km/h 이상)', step.rule.minSpeed >= 20 ? '기어변속/가속 20km/h 미달' : '최저속도 미달');
     }
     if (step.badge) sim.badgeTimes[step.badge] = sim.stepT;
     if (step.detach && sim.tow) sim.tow.active = false;

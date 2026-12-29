@@ -263,10 +263,42 @@
         Z(M.parS, M.parE, 3.5, 3.5 + 3.5, { kind: 'bay', shape: 'parallel', label: '평행주차 15.0×3.5', check: { lat: parCheck }, curb: 3.5 + 3.5 + 0.4 }),
         Z(M.parE + 3.0, M.parE + 18.0, 3.5, 3.5 + 3.5, { kind: 'deco', shape: 'parallel', allow: false, curb: 3.5 + 3.5 + 0.4 })
       ],
-      cross: { j0: M.j0, j1: M.j1, line: M.j0 - 4, x0: M.j0 - 2, x1: M.j0, far: [M.j1, M.j1 + 2] },
+      cross: { j0: M.j0, j1: M.j1, line: M.j0 - 4, x0: M.j0 - 2, x1: M.j0, far: [M.j1, M.j1 + 2], cornerR: 6 },
       ped: { line: M.ped0 - 2, x0: M.ped0, x1: M.ped1 },
       rail: { line: M.rail0 - 2, r0: M.rail0, r1: M.rail1 },
       ramp: { s0: M.ramp0, s1: M.ramp1, s2: M.ramp2, s3: M.ramp3, h: 1.5 },
+      // v14: 별표 23 노면표시(출발·종료 1m 전)·코스 스텐실 + 도로변 표지(최고/최저 20·서행·경사·주차장·교차로·횡단보도·철길) 위치
+      stencils: [
+        { t: '출발', s: 3.6, lat: 0, w: 2.8, len: 2.3 },
+        { t: '굴절', s: M.m1 + 4.4, lat: 0, w: 2.5, len: 1.5 },
+        { t: '곡선', s: M.m3 + 1.5, lat: 0, w: 2.3, len: 1.5 },
+        { t: '방향전환', s: M.m4 + 4.4, lat: 0, w: 3.3, len: 1.5 },
+        { t: '평행주차', s: M.parS + 7.5, lat: 5.25, w: 3.0, len: 1.5 },
+        { t: '기어변속', s: M.gc0 + 2.8, lat: 0, w: 3.2, len: 1.6 },
+        { t: '교차로', s: M.j0 - 9.6, lat: 0, w: 2.7, len: 1.5 },
+        { t: '정지', s: M.j0 - 6.3, lat: 0, w: 2.0, len: 1.2 },
+        { t: '횡단보도', s: M.ped0 - 6.4, lat: 0, w: 3.1, len: 1.5 },
+        { t: '정지', s: M.ped0 - 4.0, lat: 0, w: 2.0, len: 1.2 },
+        { t: '철길건널목', s: M.rail0 - 8.0, lat: 0, w: 3.6, len: 1.5 },
+        { t: '정지', s: M.rail0 - 4.0, lat: 0, w: 2.0, len: 1.2 },
+        { t: '경사로', s: M.ramp0 - 3.5, lat: 0, w: 2.5, len: 1.5 },
+        { t: '종료', s: finishLine - 2.7, lat: 0, w: 2.8, len: 2.2 }
+      ],
+      signs: [
+        { k: 'limit20', s: 6.5, side: 1 },
+        { k: 'min20', s: M.gc0 - 10, side: 1 },
+        { k: 'limit20', s: M.gc1 + 10, side: 1 },
+        { k: 'slow', s: finishLine - 7, side: 1 },
+        { k: 'slopeUp', s: M.ramp0 - 4.2, side: 1 },
+        { k: 'slopeDown', s: M.ramp0 - 2.7, side: 1 },
+        { k: 'parking', s: M.parS - 1.2, side: 1 },
+        { k: 'crossroad', s: M.j0 - 8.0, side: 1 },
+        { k: 'crosswalk', s: M.j0 - 6.0, side: 1 },
+        { k: 'crosswalk', s: M.ped0 - 6.2, side: 1 },
+        { k: 'pause', s: M.ped0 - 4.8, side: 1 },
+        { k: 'rail', s: M.rail0 - 8.0, side: 1 },
+        { k: 'pause', s: M.rail0 - 6.4, side: 1 }
+      ],
       finishLine, centerLine: true,
       steps: [
         T(1, '출발 코스', { s0: 0, s1: M.m1, tl: 0, pen: 5, rule: { startWithin: 20 }, text: '출발선(50cm 백색선)을 지나 차로 중앙으로 진입합니다. 출발 2~10m 앞 최고속도제한표지에 주의하세요.' }),
@@ -363,8 +395,29 @@
       pass, totalTime: 300, segs: R.segs, len: R.len, marks: M, widths: R.widths,
       badges: [{ k: '경사로', l: '경사로' }, { k: '교차로', l: '교차로' }, { k: '직각', l: '직각' }, { k: '돌발', l: '돌발' }],
       zones: [Z(M.raOpen, M.raOpenE, 1.75, 1.75 + 4.8, { kind: 'bay', shape: 'rect', label: '직각주차 차고 3.0×4.8', check: { lat: raCheck }, corner: 1.0 })],
-      cross: { j0: M.j0, j1: M.j1, line: M.j0 - 4, x0: M.j0 - 2, x1: M.j0, far: [M.j1, M.j1 + 2] },
+      cross: { j0: M.j0, j1: M.j1, line: M.j0 - 4, x0: M.j0 - 2, x1: M.j0, far: [M.j1, M.j1 + 2], cornerR: 4 },
       ramp: { s0: M.ramp0, s1: M.ramp1, s2: M.ramp2, s3: M.ramp3, h: 1.0 },
+      stencils: [
+        { t: '출발', s: 3.6, lat: 0, w: 2.8, len: 2.3 },
+        { t: '경사로', s: M.ramp0 - 3.4, lat: 0, w: 2.4, len: 1.4 },
+        { t: '교차로', s: M.j0 - 9.2, lat: 0, w: 2.6, len: 1.5 },
+        { t: '정지', s: M.j0 - 6.2, lat: 0, w: 2.0, len: 1.2 },
+        { t: '직각주차', s: M.raOpen + 1.5, lat: 1.75 + 2.45, w: 2.3, len: 1.4 },
+        { t: '돌발', s: M.sud0 - 3.2, lat: 0, w: 2.2, len: 1.5 },
+        { t: '가속', s: M.acc0 + 3.0, lat: 0, w: 2.2, len: 1.5 },
+        { t: '종료', s: finishLine - 2.7, lat: 0, w: 2.8, len: 2.2 }
+      ],
+      signs: [
+        { k: 'limit20', s: 6.5, side: 1 },
+        { k: 'slopeUp', s: M.ramp0 - 4.0, side: 1 },
+        { k: 'slopeDown', s: M.ramp0 - 2.6, side: 1 },
+        { k: 'parking', s: M.raS - 1.4, side: 1 },
+        { k: 'crossroad', s: M.j0 - 7.8, side: 1 },
+        { k: 'crosswalk', s: M.j0 - 5.9, side: 1 },
+        { k: 'min20', s: M.acc0 - 10, side: 1 },
+        { k: 'limit20', s: M.acc1 + 10, side: 1 },
+        { k: 'slow', s: finishLine - 7, side: 1 }
+      ],
       finishLine, centerLine: true,
       steps: [
         T(1, '출발 코스', { s0: 0, s1: M.m1, tl: 0, pen: 5, rule: { startWithin: 20 }, text: '안전띠를 매고 좌측 방향지시등을 켜고 20초 이내에 출발해 차로 중앙으로 진입한 뒤 방향지시등을 끄세요.' }),
@@ -431,6 +484,18 @@
       pass: 90, totalTime: 1140, segs: R.segs, len: R.len, marks: M, widths: R.widths,
       badges: [{ k: '굴절', l: '굴절' }, { k: '곡선', l: '곡선' }, { k: '분리', l: '분리' }, { k: '직각', l: '방향전환' }],
       zones: [Z(M.turnOpen, M.turnOpenE, 2.2, 2.2 + 8.0, { kind: 'bay', shape: 'rect', label: '방향전환 차고 4.4×8.0', check: { lat: turnCheck }, corner: 1.5 })],
+      stencils: [
+        { t: '출발', s: 3.6, lat: 0, w: 2.4, len: 2.0 },
+        { t: '굴절', s: M.m1 + 3.4, lat: 0, w: 2.0, len: 1.3 },
+        { t: '곡선', s: M.m3 - 2.6, lat: 0, w: 1.8, len: 1.3 },
+        { t: '분리', s: M.detachS + 1.5, lat: 0, w: 1.8, len: 1.3 },
+        { t: '방향전환', s: M.turnOpen + 4.0, lat: 2.2 + 4.2, w: 2.6, len: 1.4 },
+        { t: '종료', s: finishLine - 2.7, lat: 0, w: 2.2, len: 2.0 }
+      ],
+      signs: [
+        { k: 'limit20', s: 6.5, side: 1 },
+        { k: 'slow', s: finishLine - 7, side: 1 }
+      ],
       finishLine,
       steps: [
         T(1, '연결·출발', { s0: 0, s1: M.m1, tl: 0, pen: 5, rule: { startWithin: 30 }, text: '견인차에 피견인차를 5분 이내에 연결하고 출발합니다. 굴절 코스까지 천천히 직진하세요.' }),
@@ -487,7 +552,7 @@
     B.st(14, 2.2, 2); B.mk('m9');
     const R = B.out(); const M = R.marks;
     const finishLine = M.m9 - 7;
-    const coneS = []; for (let k = 0; k < 5; k++) coneS.push(M.sl0 + 4.5 + k * 4.5);
+    const coneS = []; for (let k = 0; k < 5; k++) coneS.push(M.sl0 + 1.5 + k * 4.5);  // 별표 23 ㄴ=1.5, ㄷ=4.5, 5개소
     const c = {
       id: 'moto', name: '2종 소형', label: '2종 소형 (이륜)', specKey: 'moto',
       desc: '이륜 2.05×0.78m · 굴절(폭1.0)→곡선(폭1.0·R6·3/8)→좁은길(폭0.4·15m)→연속진로전환(폭3.0·콘5개) 각 코스 분리 (별표 23)',
@@ -496,13 +561,23 @@
       zones: [],
       cones: coneS.map(s => ({ s, lat: 0 })),
       narrow: { s0: M.nar0, s1: M.nar0 + 0.4, s2: M.nar1 - 0.4, s3: M.nar1, h: 0.05 },
-      // 연속진로전환 권장 경로: 콘 5개(4.5m 간격)를 번갈아 피하는 사인 곡선
+      // 연속진로전환(별표 23): 첫 콘은 시작점에서 1.5m(ㄴ), 콘 5개 4.5m 간격 → 1.5·6.0·10.5·15.0·19.5m
+      // 양 끝 10cm 황색 실선 · 권장 경로는 콘 5개를 번갈아 피하는 사인 곡선
       guideLatFn: (sv) => {
-        const s0 = M.sl0, s1 = M.sl1, A = 0.78;
-        if (sv <= s0 + 0.2 || sv >= s1 - 0.2) return 0;
-        const env = Math.min(1, (sv - s0) / 2.2, (s1 - sv) / 2.2);
-        return A * Math.cos(Math.PI * (sv - (s0 + 4.5)) / 4.5) * U.smooth(env);
+        const s0 = M.sl0, s1 = M.sl1, A = 0.80;
+        if (sv <= s0 + 0.1 || sv >= s1 - 0.1) return 0;
+        const env = Math.min(1, (sv - s0) / 1.25, (s1 - sv) / 1.25);
+        return A * Math.cos(Math.PI * (sv - (s0 + 1.5)) / 4.5) * U.smooth(env);
       },
+      stencils: [
+        { t: '출발', s: 3.4, lat: 0, w: 1.6, len: 1.4 },
+        { t: '굴절', s: M.m1 - 1.6, lat: 0, w: 0.9, len: 0.9 },
+        { t: '곡선', s: M.m2 + 2.6, lat: 0, w: 0.9, len: 0.9 },
+        { t: '좁은길', s: M.m4 + 2.2, lat: 0, w: 0.9, len: 0.9 },
+        { t: '진로전환', s: M.m7 + 1.0, lat: 0, w: 1.8, len: 1.0 },
+        { t: '종료', s: finishLine - 2.5, lat: 0, w: 1.6, len: 1.4 }
+      ],
+      signs: [],
       finishLine,
       steps: [
         T(1, '출발 코스', { s0: 0, s1: M.m1, tl: 0, pen: 10, rule: { startWithin: 30 }, text: '안전모를 쓰고 출발합니다. 굴절 코스까지 직진하세요.' }),
@@ -546,6 +621,15 @@
         Z(garS1, garS0, -5 - garDepth, -5, { kind: 'bay', shape: 'rect', label: '차고 9.7×3.6 (벽으로 막힌 T자)', check: { lat: Bline }, corner: 0 , side: -1 })
       ],
       A, Bline, garS0, garS1, apronS0, garDepth, apronW, finishLine: null,
+      stencils: [
+        { t: '출발', s: 4.0, lat: 0, w: 4.0, len: 3.2 },
+        { t: 'A', s: A - 2.2, lat: 0, w: 2.6, len: 2.6 },
+        { t: 'B', s: (garS1 + garS0) / 2, lat: -5 - garDepth * 0.55, w: 2.2, len: 2.2 },
+        { t: '출발지점', s: 10.5, lat: 0, w: 3.6, len: 1.6 }
+      ],
+      signs: [
+        { k: 'limit20', s: 8.0, side: 1 }
+      ],
       steps: [
         T(1, '연결·출발', { s0: 0, s1: 40, rev: false, tl: 0, pen: 10, rule: { startWithin: 30 }, cur: true, text: '트랙터에 세미트레일러를 5분 이내에 연결하고 출발점에서 화살표 방향으로 전진합니다.' }),
         T(2, 'A 확인선 전진', { badge: 'A전진', s0: 40, s1: 45, tl: 300, pen: 20, cur: true, completeOnStop: true, claim: 20, rule: { stops: [{ frontFrom: A - 0.5, frontTo: A + 0.5, hold: 0.8, label: 'A 확인선 접촉' }] }, text: 'A 확인선(차로 끝에서 1m 안쪽)에 차량 앞부분을 접촉시키고 정지합니다.' }),
